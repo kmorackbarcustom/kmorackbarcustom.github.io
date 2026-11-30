@@ -26,7 +26,7 @@ Example payload follows `booking.html` fields. `queue_status` and `production_st
 }
 ```
 
-Call with a client-generated UUID request ID and retain it for retries. The response is `{"job_id":"KLI-2611-0001","booking_id":123,"replay":false}`; repeating the same request ID returns the original row with `replay:true`.
+Call with a client-generated UUID request ID and retain it for retries. The response is `{"job_id":"KLI-2611-0001","booking_id":123,"replay":false}`; repeating the same request ID returns the original row with `replay:true`. The sequence is zero-padded to four digits through `9999`, then keeps its full width (for example, `10000`).
 
 Only `customer_name`, `phone`, `source`, `line_uid`, `brand`, `model`, `product`, `color`, `appointment_date`, `pickup_date`, `cart_meta`, `estimated_total`, and `source_page` are read from the JSON. Other keys are ignored. Required fields are customer name, phone, source, brand, product, appointment date, and pickup date.
 

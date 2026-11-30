@@ -59,7 +59,7 @@ BEGIN
     SET last_seq = greatest(public.booking_job_counters.last_seq, EXCLUDED.last_seq - 1) + 1
   RETURNING last_seq INTO v_seq;
 
-  RETURN v_prefix || '-' || v_ym || '-' || lpad(v_seq::text, 4, '0');
+  RETURN v_prefix || '-' || v_ym || '-' || CASE WHEN v_seq > 9999 THEN v_seq::text ELSE lpad(v_seq::text, 4, '0') END;
 END
 $function$;
 

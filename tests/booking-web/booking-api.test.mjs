@@ -164,6 +164,23 @@ test('day usage fallback returns legacy rows and disabled flag fails closed', as
   await assert.rejects(disabled.loadDayUsage('2026-11-16', '2026-11-17'), error => error.kind === 'LOAD_FAILED');
 });
 
+test('legacy day usage excludes canceled rows for both missing-RPC fallback errors', async t => {
+  for (const [label, error] of [
+    ['404 PGRST202', json({ code: 'PGRST202' }, 404)],
+    ['404 message with PGRST202 code', json({ code: 'PGRST202', message: 'function missing' }, 404)]
+  ]) await t.test(label, async () => {
+    const day = '2026-11-16';
+    const fetchImpl = async target => target.endsWith('/get_booking_day_usage') ? error
+      : target.endsWith('/get_booking_availability') ? json([
+        { appointment_date: day, queue_status: 'ยืนยัน' },
+        { appointment_date: day, queue_status: 'ยกเลิก' },
+        { appointment_date: day }
+      ]) : json([]);
+    const rows = await apiWith(fetchImpl).loadDayUsage(day, day);
+    assert.equal(rows[0].used, 2);
+  });
+});
+
 test('session storage exceptions use in-memory request IDs and rotation', () => {
   const brokenStorage = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
   const first = getRequestId(brokenStorage);

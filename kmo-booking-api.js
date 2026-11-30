@@ -80,7 +80,7 @@
       const holidays = await holidayResponse.json();
       if (!Array.isArray(holidays)) throw new Error('invalid holidays');
       const usedByDay = {};
-      availability.forEach(row => { if (row && row.appointment_date) usedByDay[row.appointment_date] = (usedByDay[row.appointment_date] || 0) + 1; });
+      availability.forEach(row => { if (row && row.appointment_date && row.queue_status !== 'ยกเลิก') usedByDay[row.appointment_date] = (usedByDay[row.appointment_date] || 0) + 1; });
       const holidayDays = new Set(holidays.map(row => row.date));
       const startDate = new Date(`${start}T00:00:00Z`);
       const endDate = new Date(`${end}T00:00:00Z`);

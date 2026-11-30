@@ -778,6 +778,29 @@ async function runIdempotencyAndIds(today) {
   sql(`INSERT INTO public.bookings(job_id,appointment_date,pickup_date) VALUES ('KLI-${ym}-0100','${date}','${plus(date,3)}');`);
   const next = sql("SELECT public.kmo_next_job_id('line');");
   record('job ID continues from existing max and Bangkok month', next === `KLI-${ym}-0101`, `expected KLI-${ym}-0101, got ${next}`);
+  sql(`INSERT INTO public.bookings(job_id,appointment_date,pickup_date) VALUES ('KLI-${ym}-9999','${date}','${plus(date,3)}');
+    INSERT INTO public.booking_job_counters(prefix,ym,last_seq) VALUES ('KLI','${ym}',9998)
+    ON CONFLICT (prefix,ym) DO UPDATE SET last_seq=9998;`);
+  const overflow = sql("SELECT public.kmo_next_job_id('line');");
+  sql(`INSERT INTO public.bookings(job_id,appointment_date,pickup_date) VALUES (${sqlLiteral(overflow)},'${date}','${plus(date,3)}');`);
+  record('job IDs keep all digits after sequence 9999 and remain unique',
+    overflow === `KLI-${ym}-10000` &&
+    sql(`SELECT count(DISTINCT job_id) FROM public.bookings WHERE job_id IN ('KLI-${ym}-9999','${overflow}');`) === '2',
+    `counter=${overflow}, unique rows=2`);
+
+  const overflowMutant = path.join(dataDir, 'mutant-job-id-lpad.sql');
+  await writeFile(overflowMutant, `BEGIN;
+DELETE FROM public.bookings WHERE job_id='KLI-${ym}-9999';
+INSERT INTO public.bookings(job_id,appointment_date,pickup_date) VALUES ('KLI-${ym}-9999','${date}','${plus(date,3)}');
+INSERT INTO public.booking_job_counters(prefix,ym,last_seq) VALUES ('KLI','${ym}',9998)
+  ON CONFLICT (prefix,ym) DO UPDATE SET last_seq=9998;
+SELECT replace(pg_get_functiondef('public.kmo_next_job_id(text)'::regprocedure), 'CASE WHEN v_seq > 9999 THEN v_seq::text ELSE lpad(v_seq::text, 4, ''0'') END', 'lpad(v_seq::text, 4, ''0'')') \\gexec
+SELECT test_support.assert(public.kmo_next_job_id('line') = 'KLI-${ym}-10000', 'five digit job ID invariant');
+ROLLBACK;
+`);
+  const overflowMutantResult = tool(psql, psqlArgs(['-f', overflowMutant]), { allowFailure: true });
+  record('mutant rejected: five digit sequence truncated by lpad', overflowMutantResult.status !== 0 && overflowMutantResult.out.includes('ASSERTION_FAILED'),
+    overflowMutantResult.out.split(/\r?\n/).find(line => line.includes('ASSERTION_FAILED')) || `exit=${overflowMutantResult.status}`);
   // Thai-month boundary: freeze now() inside the function copy (rolled back) and assert YYMM.
   const frozen = path.join(dataDir, 'frozen-now.sql');
   const at = ts => `BEGIN;
@@ -833,6 +856,18 @@ async function runF9(today) {
   const nullPrefix = sql("SELECT public.generate_job_id(NULL);");
   record('F9 next ID follows maximum, keeps format, and NULL maps to KOT', next === `KLI-${ym}-0101` && /^[A-Z]{3}-[0-9]{4}-[0-9]{4}$/.test(next) && nullPrefix.startsWith('KOT-') && /^[A-Z]{3}-[0-9]{4}-[0-9]{4}$/.test(nullPrefix), `next=${next}, null=${nullPrefix}`);
   record('F9 generate_job_id signature/security/config/ACL unchanged', functionMetaMatches());
+  sql(`INSERT INTO public.bookings(job_id,appointment_date,pickup_date) VALUES ('KLI-${ym}-9999','${date}','${plus(date,3)}');
+    INSERT INTO public.booking_job_counters(prefix,ym,last_seq) VALUES ('KLI','${ym}',9998)
+    ON CONFLICT (prefix,ym) DO UPDATE SET last_seq=9998;`);
+  const overflow = sql("SELECT public.generate_job_id('line');");
+  sql(`INSERT INTO public.bookings(job_id,appointment_date,pickup_date) VALUES (${sqlLiteral(overflow)},'${date}','${plus(date,3)}');
+    DELETE FROM public.booking_job_counters WHERE prefix='KLI' AND ym='${ym}';`);
+  const afterOverflow = sql("SELECT public.kmo_next_job_id('line');");
+  sql(`INSERT INTO public.bookings(job_id,appointment_date,pickup_date) VALUES (${sqlLiteral(afterOverflow)},'${date}','${plus(date,3)}');`);
+  record('F9 five digit wrapper ID and regex continuation do not collide',
+    overflow === `KLI-${ym}-10000` && afterOverflow === `KLI-${ym}-10001` &&
+    sql(`SELECT count(DISTINCT job_id) FROM public.bookings WHERE job_id IN ('KLI-${ym}-9999','${overflow}','${afterOverflow}');`) === '3',
+    `generate_job_id=${overflow}, parsed maximum next=${afterOverflow}, unique rows=3`);
   const anonGenerate = await asyncPsql("SET ROLE anon; SELECT public.generate_job_id('line');");
   const anonCounter = await asyncPsql("SET ROLE anon; SELECT public.kmo_next_job_id('line');");
   record('F9 anon can call wrapper but not counter directly', anonGenerate.code === 0 && anonCounter.code !== 0, `wrapper=${anonGenerate.code}, counter=${anonCounter.code}`);
