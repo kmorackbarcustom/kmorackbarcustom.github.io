@@ -9,7 +9,7 @@ const repo = path.resolve(testDir, '../../..');
 const pgBin = 'D:/AI-Workspace/tools/pg17/pgsql/bin';
 const tempRoot = 'D:/AI-Workspace/runtime/cache/temp';
 const dataDir = await mkdtemp(path.join(tempRoot, 'kmo-pg17-'));
-const port = '54329';
+const port = process.env.KMO_BOOKING_RPC_PORT ?? '54329';
 const psql = path.join(pgBin, 'psql.exe');
 const pgCtl = path.join(pgBin, 'pg_ctl.exe');
 const initdb = path.join(pgBin, 'initdb.exe');
@@ -172,6 +172,60 @@ async function compareBaseline(label, ignoreGenerateJobId = false) {
 async function migrateTwice(migration) {
   fileSql(migration); fileSql(migration);
   record('migration applies twice', true, 'two PostgreSQL 17 executions completed');
+}
+async function runShopConfigExecuteLockdown() {
+  phase = '[T1 shop-config] ';
+  const historicalSessionTtl = path.join(repo, 'supabase/migrations/20260815210000_configurable_session_ttl.sql');
+  const migration = path.join(repo, 'supabase/migrations/20261201090000_shop_config_rpc_execute_lockdown.sql');
+  // Use the latest function definition directly: the earlier migration's void
+  // return type cannot be replaced with boolean by CREATE OR REPLACE in PG17.
+  fileSql(historicalSessionTtl);
+  await migrateTwice(migration);
+
+  const anon = await asyncPsql("SET ROLE anon; SELECT public.update_shop_config_setting('ai_persona_prompt','anon-mutation');");
+  const authenticated = await asyncPsql("SET ROLE authenticated; SELECT public.update_shop_config_setting('ai_persona_prompt','authenticated-mutation');");
+  record('anon execute denied with SQLSTATE 42501', checkSqlstate(anon, '42501'), `sqlstate 42501=${checkSqlstate(anon, '42501')}`);
+  record('authenticated execute denied with SQLSTATE 42501', checkSqlstate(authenticated, '42501'), `sqlstate 42501=${checkSqlstate(authenticated, '42501')}`);
+
+  const acl = sql(`SELECT
+    NOT EXISTS (
+      SELECT 1 FROM pg_proc p,
+        aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      WHERE p.oid='public.update_shop_config_setting(text,text)'::regprocedure
+        AND a.grantee=0 AND a.privilege_type='EXECUTE'
+    )
+    AND NOT has_function_privilege('anon','public.update_shop_config_setting(text,text)','EXECUTE')
+    AND NOT has_function_privilege('authenticated','public.update_shop_config_setting(text,text)','EXECUTE')
+    AND has_function_privilege('service_role','public.update_shop_config_setting(text,text)','EXECUTE')
+    AND has_function_privilege('postgres','public.update_shop_config_setting(text,text)','EXECUTE');`);
+  record('PUBLIC has no EXECUTE; service_role and postgres retain it', acl === 't', `ACL assertion=${acl}`);
+
+  const service = await asyncPsql("SET ROLE service_role; SELECT public.update_shop_config_setting('ai_persona_prompt','service-role-marker');");
+  const stored = sql("SELECT value FROM public.system_settings WHERE key='ai_persona_prompt';");
+  record('service_role writes shop config through SECURITY DEFINER RPC', service.code === 0 && stored === 'service-role-marker', `call=${service.code === 0}, stored marker=${stored === 'service-role-marker'}`);
+
+  const source = await readFile(migration, 'utf8');
+  const revoke = 'REVOKE EXECUTE ON FUNCTION public.update_shop_config_setting(text, text)\n  FROM PUBLIC, anon, authenticated;';
+  if (!source.includes(revoke)) throw new Error('Cannot create T1 mutation: exact revoke statement not found');
+  const mutant = path.join(dataDir, 'T1-mutation-remove-revoke.sql');
+  await writeFile(mutant, source.replace(revoke, ''));
+  sql("GRANT EXECUTE ON FUNCTION public.update_shop_config_setting(text, text) TO PUBLIC, anon, authenticated, service_role;");
+  fileSql(mutant);
+  const mutantAnon = await asyncPsql("SET ROLE anon; SELECT public.update_shop_config_setting('ai_persona_prompt','mutation-marker');");
+  const mutantDenialCheck = checkSqlstate(mutantAnon, '42501');
+  record('mutation red: removing revoke breaks anon permission-denied assertion', !mutantDenialCheck && mutantAnon.code === 0,
+    `expected denied=false, mutant call succeeded=${mutantAnon.code === 0}`);
+
+  const grant = 'GRANT EXECUTE ON FUNCTION public.update_shop_config_setting(text, text)\n  TO service_role, postgres;';
+  if (!source.includes(grant)) throw new Error('Cannot create T1 mutation: exact grant statement not found');
+  const grantMutant = path.join(dataDir, 'T1-mutation-remove-service-grant.sql');
+  await writeFile(grantMutant, source.replace(grant, ''));
+  sql("REVOKE EXECUTE ON FUNCTION public.update_shop_config_setting(text, text) FROM service_role;");
+  fileSql(grantMutant);
+  const mutantService = await asyncPsql("SET ROLE service_role; SELECT public.update_shop_config_setting('ai_persona_prompt','mutation-marker');");
+  record('mutation red: removing service_role grant breaks proxy RPC assertion', checkSqlstate(mutantService, '42501'),
+    `expected denied=true, SQLSTATE 42501=${checkSqlstate(mutantService, '42501')}`);
+  phase = '';
 }
 function functionMetaMatches() {
   return sql(functionMetaSql()) === '1';
@@ -1504,6 +1558,8 @@ try {
   console.log(`POSTGRES ${version} port=${port} bind=127.0.0.1`);
   if (!version.startsWith('17.')) throw new Error(`Expected PostgreSQL 17; got ${version}`);
   await loadBaseline();
+  await runShopConfigExecuteLockdown();
+  phase = '';
   await snapshotBaseline();
   const migration = path.join(repo, 'supabase/migrations/20261116090000_booking_rpc_hardening.sql');
   await migrateTwice(migration);
