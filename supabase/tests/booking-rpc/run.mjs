@@ -1175,6 +1175,7 @@ function monthAppointments(today) {
   const [year, month, day] = today.split('-').map(Number), dates = [];
   for (let i = 0; i < 12; i++) {
     let value = new Date(Date.UTC(year, month - 1 + i, Math.min(day, 25))).toISOString().slice(0, 10);
+    if (value <= today) value = plus(today, 1); // test-only: day 26-31 would put month 0 in the past
     while (dow(value) === 2) value = plus(value, 1);
     dates.push(value);
   }
