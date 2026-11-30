@@ -4,6 +4,7 @@ import { createServiceClient, getSettings, jsonResponse } from "../_shared/datab
 import { escapeHtml, formatDateThai, formatItems, mechanicMention } from "../_shared/formatters.ts";
 import { shouldRunAtBangkokHour } from "../_shared/schedule.ts";
 import { sendTelegramMessage } from "../_shared/telegram.ts";
+import { claimDailyScheduleRun } from "../_shared/schedule-run.ts";
 
 type BookingSummaryRow = {
   job_id: string;
@@ -56,7 +57,7 @@ serve(async (req) => {
   console.log(`[${functionName}] Starting...`);
 
   try {
-    const scheduleGuard = shouldRunAtBangkokHour(req, 19);
+    const scheduleGuard = await shouldRunAtBangkokHour(req, 19);
     if (scheduleGuard) return scheduleGuard;
 
     const supabase = createServiceClient();
@@ -64,6 +65,9 @@ serve(async (req) => {
     const chatId = settings.telegram_group_chat_id;
     if (!chatId) {
       return jsonResponse({ error: "telegram_group_chat_id is not configured" }, 400);
+    }
+    if (!await claimDailyScheduleRun(supabase, functionName)) {
+      return jsonResponse({ skipped: true, reason: "already_ran_today" });
     }
 
     const today = dateOnlyInBangkok();

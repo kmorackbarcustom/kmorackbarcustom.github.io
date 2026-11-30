@@ -1,28 +1,48 @@
 import { TIME_ZONE } from "./constants.ts";
 import { jsonResponse } from "./database.ts";
+import { constantTimeSecretMatches } from "./kmo-secret.ts";
 
-function bangkokHour(date = new Date()): number {
-  const hour = new Intl.DateTimeFormat("en-US", {
-    timeZone: TIME_ZONE,
-    hour: "2-digit",
-    hour12: false,
-  }).format(date);
+const DEFAULT_WINDOW_MINUTES = 50;
+const MAX_WINDOW_MINUTES = 55;
 
-  return Number(hour);
+export function scheduleWindowMinutes(value = Deno.env.get("KMO_SCHEDULE_WINDOW_MINUTES")): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) return DEFAULT_WINDOW_MINUTES;
+  return Math.min(parsed, MAX_WINDOW_MINUTES);
 }
 
-export function shouldRunAtBangkokHour(req: Request, expectedHour: number): Response | null {
+function bangkokClock(date: Date): { hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  return {
+    hour: Number(parts.find((part) => part.type === "hour")?.value),
+    minute: Number(parts.find((part) => part.type === "minute")?.value),
+  };
+}
+
+export async function isAuthorizedForce(req: Request, expectedSecret = Deno.env.get("KMO_FORCE_SECRET")): Promise<boolean> {
   const url = new URL(req.url);
-  const forced = req.headers.get("x-kmo-force") === "true" || url.searchParams.get("force") === "true";
-  if (forced) return null;
+  const requested = req.headers.get("x-kmo-force") === "true" || url.searchParams.get("force") === "true";
+  if (!requested) return false;
+  return await constantTimeSecretMatches(req.headers.get("x-kmo-force-secret"), expectedSecret);
+}
 
-  const currentHour = bangkokHour();
-  if (currentHour === expectedHour) return null;
+export async function shouldRunAtBangkokHour(
+  req: Request,
+  expectedHour: number,
+  now = new Date(),
+  windowMinutes = scheduleWindowMinutes(),
+  forceSecret = Deno.env.get("KMO_FORCE_SECRET"),
+): Promise<Response | null> {
+  if (await isAuthorizedForce(req, forceSecret)) return null;
 
-  return jsonResponse({
-    skipped: true,
-    reason: `outside_schedule_window_${expectedHour}`,
-    current_bangkok_hour: currentHour,
-    expected_bangkok_hour: expectedHour,
-  });
+  const { hour: currentHour, minute: currentMinute } = bangkokClock(now);
+  const boundedWindow = scheduleWindowMinutes(String(windowMinutes));
+  if (currentHour === expectedHour && currentMinute < boundedWindow) return null;
+
+  return jsonResponse({ skipped: true, reason: `outside_schedule_window_${expectedHour}`, current_bangkok_hour: currentHour, expected_bangkok_hour: expectedHour });
 }

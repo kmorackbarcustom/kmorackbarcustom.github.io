@@ -4,13 +4,14 @@ import { createServiceClient, getSettings, jsonResponse } from "../_shared/datab
 import { formatPickupReminder } from "../_shared/formatters.ts";
 import { shouldRunAtBangkokHour } from "../_shared/schedule.ts";
 import { sendTelegramMessage } from "../_shared/telegram.ts";
+import { claimDailyScheduleRun } from "../_shared/schedule-run.ts";
 
 serve(async (req) => {
   const functionName = "pickup-reminder";
   console.log(`[${functionName}] Starting...`);
 
   try {
-    const scheduleGuard = shouldRunAtBangkokHour(req, 18);
+    const scheduleGuard = await shouldRunAtBangkokHour(req, 18);
     if (scheduleGuard) return scheduleGuard;
 
     const supabase = createServiceClient();
@@ -18,6 +19,9 @@ serve(async (req) => {
     const chatId = settings.telegram_group_chat_id;
     if (!chatId) {
       return jsonResponse({ error: "telegram_group_chat_id is not configured" }, 400);
+    }
+    if (!await claimDailyScheduleRun(supabase, functionName)) {
+      return jsonResponse({ skipped: true, reason: "already_ran_today" });
     }
 
     const tomorrow = addDays(dateOnlyInBangkok(), 1);
