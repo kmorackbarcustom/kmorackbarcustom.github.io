@@ -6,10 +6,11 @@ import { shouldRunAtBangkokHour } from "../_shared/schedule.ts";
 import { sendTelegramMessage } from "../_shared/telegram.ts";
 import { claimDailyScheduleRun, releaseDailyScheduleRun } from "../_shared/schedule-run.ts";
 
-serve(async (req) => {
+export const handler = async (req: Request) => {
   const functionName = "pickup-reminder";
   let claimedDate: string | null = null;
   let claimClient: ReturnType<typeof createServiceClient> | null = null;
+  let sent = 0;
   console.log(`[${functionName}] Starting...`);
 
   try {
@@ -37,7 +38,6 @@ serve(async (req) => {
       .limit(100);
     if (error) throw error;
 
-    let sent = 0;
     for (const booking of data ?? []) {
       if (isStopStatus(booking.production_status)) continue;
       const message = formatPickupReminder({
@@ -55,7 +55,7 @@ serve(async (req) => {
     console.log(`[${functionName}] Done`, { sent });
     return jsonResponse({ count: sent, reminder_date: tomorrow });
   } catch (error) {
-    if (claimedDate && claimClient) {
+    if (sent === 0 && claimedDate && claimClient) {
       try { await releaseDailyScheduleRun(claimClient, functionName, claimedDate); }
       catch (releaseError) { console.error(`[${functionName}] Failed to release schedule claim`, releaseError); }
     }
@@ -63,4 +63,6 @@ serve(async (req) => {
     const message = error instanceof Error ? error.message : String(error);
     return jsonResponse({ error: message }, 500);
   }
-});
+};
+
+serve(handler);
