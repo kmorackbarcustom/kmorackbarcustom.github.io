@@ -1,0 +1,157 @@
+{
+  "total": 30,
+  "passed": 30,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Migration idempotent x2",
+      "passed": true,
+      "detail": "รัน migration จริงสองรอบ"
+    },
+    {
+      "name": "S1 Thursday normal blocked by rule 2",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S1 propose finds next open day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 Shopee cap 4 allowed",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 Owner confirmation required",
+      "passed": true,
+      "detail": "ต้อง raise เมื่อไม่มีข้อมูลยืนยัน"
+    },
+    {
+      "name": "S2 placement audit written",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S3 fourth small job blocked by rule 3",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S3b third small job uses job count",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 Shopee cannot exceed 4",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 no impossible displacement option",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 Tuesday general disallowed rule 5",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S4b displace option offered to Tuesday",
+      "passed": true,
+      "detail": "[{\"day\":\"2026-12-14\",\"kind\":\"displace\",\"move\":[{\"to\":\"2026-12-15\",\"from\":\"2026-12-14\",\"order_id\":\"00000000-0000-0000-0000-000000000010\"}]}]"
+    },
+    {
+      "name": "S4b placement and moved allocation persisted",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S6 item table returns 3 not orders.unit=1",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S6 unknown type raises",
+      "passed": true,
+      "detail": "ชนิดที่ไม่มีในตารางต้อง raise"
+    },
+    {
+      "name": "S6 unit value is data driven",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S7 bookings checksum unchanged",
+      "passed": true,
+      "detail": "15c9f397c1aa4af782a11442089d3f7f"
+    },
+    {
+      "name": "S8 anon/authenticated denied and service_role granted",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S8 propose/check_day read only",
+      "passed": true,
+      "detail": "1:1:1:1:0:7:5"
+    },
+    {
+      "name": "S8 role invocation checks",
+      "passed": true,
+      "detail": "anon/authenticated ถูกปฏิเสธครบ 4 RPC; service_role=SET\r\n1; unexpected="
+    },
+    {
+      "name": "S9 holiday denied",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S9 today and past denied",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "S9 duplicate placement raises",
+      "passed": true,
+      "detail": "ลงออเดอร์เดิมซ้ำต้อง raise"
+    },
+    {
+      "name": "S9 in_progress cannot move",
+      "passed": true,
+      "detail": "ย้ายได้เฉพาะ pending"
+    },
+    {
+      "name": "S9 Shopee cannot move",
+      "passed": true,
+      "detail": "ห้ามย้ายออเดอร์ Shopee"
+    },
+    {
+      "name": "MUT cap_normal 3->4 breaks S1 guard",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "MUT small_max_jobs 3->4 breaks S3 guard",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "MUT lead_days 1->0 breaks S4 due guard",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "MUT remove confirmation check breaks S2 guard",
+      "passed": true,
+      "detail": "ERROR:  23502: null value in column \"confirmed_by\" of relation \"kmo_queue_placements\" violates not-null constraint\r\nDETAIL:  Failing row contains (54e64f02-2bed-4270-bba0-90701a3db9bb, 00000000-0000-0000-0000-000000000025, 2026-12-10, 1.00, Customer, null, null, {\"check\": {\"cap\": 4, \"rule\": 3, \"reason\": \"?????????????????????..., null, 2026-12-01 09:22:03.430163+07).\r\nCONTEXT:  SQL statement \"insert into public.kmo_queue_placements(order_id,work_date,units,channel,confirmed_by,confirmation_note,rule_snapshot,moved_from)\r\n  values(p_order_id,p_day,v_units,v_order.channel,btrim(p_confirmed_by),btrim(p_confirmation_note),v_snapshot,case when jsonb_array_length(v_moved)>0 then array(select distinct (x->>'from')::date from jsonb_array_elements(v_moved) x) else null end)\"\r\nPL/pgSQL function kmo_queue_place(uuid,jsonb,date,text,text,jsonb) line 31 at SQL statement\r\nSCHEMA NAME:  public\r\nTABLE NAME:  kmo_queue_placements\r\nCOLUMN NAME:  confirmed_by\r\nLOCATION:  ExecConstraints, execMain.c:2009"
+    },
+    {
+      "name": "MUT grant anon execute breaks S8 guard",
+      "passed": true,
+      "detail": ""
+    }
+  ]
+}
