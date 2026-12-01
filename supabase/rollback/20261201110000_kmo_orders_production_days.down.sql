@@ -1,0 +1,5 @@
+-- Intentionally non-executable by default.
+-- Do not drop production_days if it existed before the backup migration.
+-- Only after independently proving this migration created the column and that
+-- no later schema/data depends on it, an operator may run this statement:
+-- ALTER TABLE public.orders DROP COLUMN IF EXISTS production_days;

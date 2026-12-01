@@ -1,0 +1,37 @@
+{
+  "total": 6,
+  "passed": 6,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Missing column added as nullable integer without default",
+      "passed": true,
+      "detail": "integer|YES|<null>"
+    },
+    {
+      "name": "Backup migration applies twice",
+      "passed": true,
+      "detail": "second application succeeded"
+    },
+    {
+      "name": "MUT removing IF NOT EXISTS is caught",
+      "passed": true,
+      "detail": "ERROR:  column \"production_days\" of relation \"orders\" already exists"
+    },
+    {
+      "name": "T3 propose works after backup migration",
+      "passed": true,
+      "detail": "2026-12-10"
+    },
+    {
+      "name": "T3 place writes production_days on proposed day",
+      "passed": true,
+      "detail": "true; 1|2026-12-10"
+    },
+    {
+      "name": "Existing column type and constraints preserved",
+      "passed": true,
+      "detail": "text|NO|'legacy'::text"
+    }
+  ]
+}
