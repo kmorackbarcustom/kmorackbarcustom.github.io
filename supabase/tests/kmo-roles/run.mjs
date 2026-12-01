@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(testDir, '../../..');
 const migrationFile = process.env.KMO_ROLE_MIGRATION_PATH || path.join(repo, 'supabase/migrations/20261201130000_kmo_ai_roles.sql');
-const layoutMode = process.env.KMO_ROLE_LAYOUT || 'B';
+const layoutMode = process.env.KMO_ROLE_LAYOUT || 'A';
 const rollbackFile = process.env.KMO_ROLE_ROLLBACK_PATH || path.join(repo, 'supabase/rollback/20261201130000_kmo_ai_roles.down.sql');
 const auditFile = process.env.KMO_ROLE_AUDIT_PATH || path.join(testDir, 'audit_exec.sql');
 const pgBin = 'D:/AI-Workspace/tools/pg17/pgsql/bin';
@@ -40,6 +40,38 @@ function tool(file, args, { input, env = process.env, allowFailure = false, stdi
   raw.push(`$ ${path.basename(file)} ${safeArgs.join(' ')}\n${out}`);
   if (r.error || (!allowFailure && r.status !== 0)) throw new Error(`${path.basename(file)} failed (${r.status}): ${out}`);
   return { status: r.status, out };
+}
+function startPsqlLog(label, role, script) {
+  const proc = spawn(psql, args(role, ['-X', '-v', 'ON_ERROR_STOP=1']), {
+    env: { ...process.env, PGPASSWORD: role === 'migrator' ? migrationPassword : rolePassword },
+    windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
+  });
+  let out = '';
+  proc.stdout.setEncoding('utf8'); proc.stderr.setEncoding('utf8');
+  proc.stdout.on('data', chunk => { out += chunk; });
+  proc.stderr.on('data', chunk => { out += chunk; });
+  proc.stdin.end(script);
+  const startedAt = new Date().toISOString();
+  const done = new Promise(resolve => proc.on('close', code => {
+    const entry = `[${label}] start=${startedAt} end=${new Date().toISOString()} exit=${code}\n${out.trimEnd()}`;
+    raw.push(entry);
+    resolve({ code, out, entry });
+  }));
+  const waitFor = marker => new Promise((resolve, reject) => {
+    if (out.includes(marker)) return resolve();
+    const timer = setTimeout(() => reject(new Error(`${label} did not emit ${marker}; output=${out}`)), 10000);
+    const poll = setInterval(() => { if (out.includes(marker)) { clearTimeout(timer); clearInterval(poll); resolve(); } }, 10);
+    proc.once('close', code => { clearTimeout(timer); clearInterval(poll); if (!out.includes(marker)) reject(new Error(`${label} exited ${code} before ${marker}; output=${out}`)); });
+  });
+  return { proc, done, waitFor, get out() { return out; } };
+}
+async function runTwoSession(label, webSql, botSql, webRole='anon') {
+  const web = startPsqlLog(`${label} web`, webRole, webSql);
+  await web.waitFor('WEB_READY');
+  const bot = startPsqlLog(`${label} bot`, 'kmo_assistant', botSql);
+  const [w,b] = await Promise.all([web.done,bot.done]);
+  const ok = !/deadlock detected/i.test(w.out+b.out) && w.out.includes('COMMIT') && b.out.includes('COMMIT') && w.code === 0 && b.code === 0;
+  return { ok, web:w, bot:b };
 }
 function args(user = 'cluster_admin', extra = []) {
   return ['-X', '-h', '127.0.0.1', '-p', port, '-U', user, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', ...extra];
@@ -139,7 +171,7 @@ async function runMissingFunctionScenario(migration) {
   fileSql(down, 'migrator');
   sql('DROP FUNCTION public.create_customer_order(jsonb); DROP FUNCTION public.generate_job_id(text); DROP FUNCTION public.get_schedule_health();');
   const env = { ...process.env, PGPASSWORD: migrationPassword };
-  const upResult = tool(psql, args('migrator', ['-f', migration]), { env, allowFailure: true });
+  const upResult = tool(psql, args('migrator', ['--single-transaction', '-f', migration]), { env, allowFailure: true });
   const downResult = tool(psql, args('migrator', ['-f', down]), { env, allowFailure: true });
   // Restore the deliberately missing source functions so the remaining suite can run.
   sql(`DROP SCHEMA IF EXISTS kmo_ai CASCADE; DROP ROLE IF EXISTS kmo_assistant; DROP ROLE IF EXISTS kmo_summary_ro;
@@ -151,6 +183,32 @@ async function runMissingFunctionScenario(migration) {
 function fixtureOrder() {
   const id = sql("WITH inserted AS (INSERT INTO public.orders(customer_name,status,order_id,shopee_deadline) VALUES('before update','pending','T2-UPDATE',DATE '2026-12-20') RETURNING id) SELECT id FROM inserted;");
   return id.trim().split(/\r?\n/).at(-1);
+}
+async function lockPair(kind, migrationLabel) {
+  const id=fixtureOrder();
+  const status=kind==='status';
+  const webCall=status?`SELECT public.update_order_status('${id}'::uuid,'web-status');`:`SELECT public.update_shopee_deadline('${id}'::uuid,DATE '2026-12-26');`;
+  const botCall=status?`SELECT kmo_ai.update_order_status('${id}'::uuid,'bot-status','assistant-t2');`:`SELECT kmo_ai.update_shopee_deadline('${id}'::uuid,DATE '2026-12-27','assistant-t2');`;
+  return runTwoSession(`${migrationLabel} ${kind} advisory-order`,
+    `BEGIN; SELECT pg_advisory_xact_lock(hashtext('kmo_production_schedule')); \\echo WEB_READY\nSELECT pg_sleep(1); ${webCall}\nCOMMIT;`,
+    `BEGIN; ${botCall}\nCOMMIT;`);
+}
+async function beforeImagePair(kind) {
+  const id=fixtureOrder();
+  const status=kind==='status';
+  const webValue=status?'web-before-image':'2026-12-25';
+  const webCall=status?`SELECT 'WEB_VALUE:'||((public.update_order_status('${id}'::uuid,'${webValue}'))->>'status');`:`SELECT 'WEB_VALUE:'||((public.update_shopee_deadline('${id}'::uuid,DATE '${webValue}'))->>'shopee_deadline');`;
+  const botCall=status?`SELECT kmo_ai.update_order_status('${id}'::uuid,'bot-after-image','assistant-t2');`:`SELECT kmo_ai.update_shopee_deadline('${id}'::uuid,DATE '2026-12-29','assistant-t2');`;
+  const web = startPsqlLog(`before-image ${kind} web`, 'anon', `BEGIN; ${webCall}\n\\echo WEB_READY\nSELECT pg_sleep(1); COMMIT;`);
+  await web.waitFor('WEB_READY');
+  const bot = startPsqlLog(`before-image ${kind} bot`, 'kmo_assistant', `BEGIN; ${botCall}\nCOMMIT;`);
+  const [w,b]=await Promise.all([web.done,bot.done]);
+  const key=status?'status':'shopee_deadline';
+  const expected=status?webValue:'2026-12-25';
+  const audit=sql(`SELECT count(*) FROM public.audit_logs WHERE entity_id='${id}' AND action='update_${status?'order_status':'shopee_deadline'}' AND "before"->>'${key}'='${expected}';`);
+  const webObserved=w.out.includes(`WEB_VALUE:${expected}`);
+  const ok=webObserved&&audit==='1'&&!/deadlock detected/i.test(w.out+b.out)&&w.out.includes('COMMIT')&&b.out.includes('COMMIT')&&w.code===0&&b.code===0;
+  return {ok,id,audit,expected,webObserved,web:w,bot:b};
 }
 
 async function runMutations(migration) {
@@ -181,6 +239,11 @@ async function runMutations(migration) {
   await executeMutation('actor length cap omitted', longActorMutant, async () =>
     roleSql('kmo_assistant', `SELECT kmo_ai.create_customer_order(${jsonLiteral({customer_name:'long actor'})},repeat('x',201));`).status === 0,
   'p_actor must be at most 200 characters');
+}
+async function resetKmoRolePasswords() {
+  const file=path.join(dataDir,'ephemeral-kmo-passwords.sql');
+  await writeFile(file,`ALTER ROLE kmo_assistant PASSWORD '${rolePassword}';\nALTER ROLE kmo_summary_ro PASSWORD '${rolePassword}';\n`,'utf8');
+  fileSql(file);
 }
 try {
   tool(initdb, ['-D', dataDir, '-U', 'cluster_admin', '--auth-local=trust', '--auth-host=trust', '--encoding=UTF8', '--no-instructions']);
@@ -298,6 +361,89 @@ try {
   // Verify no password was printed and that an actual role login works using process environment only.
   const login = roleSql('kmo_assistant', 'SELECT session_user;');
   record('ephemeral password login sets session_user', login.status === 0 && singleValue(login) === 'kmo_assistant', singleValue(login));
+
+  const liveStatus=await lockPair('status','fixed');
+  const liveDeadline=await lockPair('deadline','fixed');
+  record('P1 fixed status advisory-order has two COMMITs and no deadlock',liveStatus.ok,`${liveStatus.web.entry}\n${liveStatus.bot.entry}`);
+  record('P1 fixed deadline advisory-order has two COMMITs and no deadlock',liveDeadline.ok,`${liveDeadline.web.entry}\n${liveDeadline.bot.entry}`);
+  for(const kind of ['status','deadline']) {
+    const image=await beforeImagePair(kind);
+    record(`P1 ${kind} audit before-image follows committed web RPC`,image.ok,`web value observed=${image.webObserved}; audit matches=${image.audit}; ${image.web.entry}\n${image.bot.entry}`);
+  }
+
+  // Prove the requested pre-fix migration is red with the corrected fixture and the same two-process barriers.
+  fileSql(rollbackFile,'migrator');
+  const ecBaseline=path.join(dataDir,'ec653193-migration.sql');
+  await gitShowTo(ecBaseline,'ec653193:supabase/migrations/20261201130000_kmo_ai_roles.sql');
+  fileSql(ecBaseline,'migrator');
+  await resetKmoRolePasswords();
+  for(const kind of ['status','deadline']) {
+    const old=await lockPair(kind,'ec653193');
+    const red=/deadlock detected/i.test(old.web.out+old.bot.out);
+    record(`P1 ec653193 ${kind} advisory-order reproduces deadlock`,red,`${old.web.entry}\n${old.bot.entry}`);
+  }
+  fileSql(rollbackFile,'migrator');
+  await migrateTwice(migration);
+  await resetKmoRolePasswords();
+
+  // Deleted snapshot roles are skipped, while a missing grant for a live snapshotted role remains fatal.
+  sql('CREATE ROLE kmo_t2_deleted_role LOGIN;');
+  fileSql(migration,'migrator');
+  sql('DROP OWNED BY kmo_t2_deleted_role; DROP ROLE kmo_t2_deleted_role;');
+  const repeatAfterDrop=tool(psql,args('migrator',['--single-transaction','-f',migration]),{env:{...process.env,PGPASSWORD:migrationPassword},allowFailure:true});
+  record('P2 apply tolerates dropped snapshotted role',repeatAfterDrop.status===0,repeatAfterDrop.out);
+  fileSql(rollbackFile,'migrator');
+  sql('CREATE ROLE kmo_t2_lost_role LOGIN;');
+  const noRegrant=(await readFile(migration,'utf8')).replace("EXECUTE format('GRANT USAGE ON SCHEMA public TO %I',r.role_name);",'-- mutation: snapshotted public grant omitted');
+  const noRegrantFile=path.join(dataDir,'mutant-no-public-regrant.sql'); await writeFile(noRegrantFile,noRegrant,'utf8');
+  const lost=tool(psql,args('migrator',['--single-transaction','-f',noRegrantFile]),{env:{...process.env,PGPASSWORD:migrationPassword},allowFailure:true});
+  record('P2 post-condition rejects missing snapshotted public.USAGE',lost.status!==0&&lost.out.includes('lost snapshotted public.USAGE'),lost.out);
+  sql('DROP OWNED BY kmo_t2_lost_role; DROP ROLE kmo_t2_lost_role;');
+  fileSql(rollbackFile,'migrator'); await migrateTwice(migration); await resetKmoRolePasswords();
+
+  // The historical migration must fail on a deleted snapshotted role; current migration must skip it.
+  fileSql(rollbackFile,'migrator');
+  sql('CREATE ROLE kmo_t2_deleted_baseline LOGIN;');
+  fileSql(ecBaseline,'migrator');
+  sql('DROP OWNED BY kmo_t2_deleted_baseline; DROP ROLE kmo_t2_deleted_baseline;');
+  const baselineRepeat=tool(psql,args('migrator',['--single-transaction','-f',ecBaseline]),{env:{...process.env,PGPASSWORD:migrationPassword},allowFailure:true});
+  record('P2 ec653193 fails when a snapshotted role was dropped',baselineRepeat.status!==0&&/role .* does not exist/i.test(baselineRepeat.out),baselineRepeat.out);
+  fileSql(rollbackFile,'migrator'); await migrateTwice(migration); await resetKmoRolePasswords();
+
+  const fixedSource=(await readFile(migration,'utf8')).replaceAll('\r\n','\n');
+  for(const kind of ['status','deadline']) {
+    const fn=kind==='status'?'update_order_status':'update_shopee_deadline';
+    const selectLine='SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id FOR UPDATE;';
+    const lockLine="PERFORM pg_advisory_xact_lock(hashtext('kmo_production_schedule'));";
+    const fnStart=fixedSource.indexOf(`CREATE OR REPLACE FUNCTION kmo_ai.${fn}(`);
+    const nextStart=fixedSource.indexOf('END $fn$;',fnStart);
+    const block=fixedSource.slice(fnStart,nextStart);
+    const changed=block.replace(`${lockLine}\n  ${selectLine}`,`${selectLine}\n  ${lockLine}`);
+    if(changed===block) throw new Error(`Could not create late-advisory mutation for ${kind}`);
+    const mutant=fixedSource.slice(0,fnStart)+changed+fixedSource.slice(nextStart);
+    fileSql(rollbackFile,'migrator'); const mutantFile=path.join(dataDir,`mutant-${kind}-advisory-late.sql`); await writeFile(mutantFile,mutant,'utf8'); fileSql(mutantFile,'migrator'); await resetKmoRolePasswords();
+    const red=await lockPair(kind,`mutant ${kind} lock-late`);
+    const caught=/deadlock detected/i.test(red.web.out+red.bot.out);
+    mutations.push({label:`${kind} advisory moved after row lock`,brokenInvariant:'wrapper must take schedule advisory before row lock',caught});
+    record(`P1 mutation ${kind} late advisory is detected by deadlock test`,caught,`${red.web.entry}\n${red.bot.entry}`);
+    fileSql(rollbackFile,'migrator'); await migrateTwice(migration); await resetKmoRolePasswords();
+  }
+  for(const kind of ['status','deadline']) {
+    const fn=kind==='status'?'update_order_status':'update_shopee_deadline';
+    const selectLine='SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id FOR UPDATE;';
+    const lockLine="PERFORM pg_advisory_xact_lock(hashtext('kmo_production_schedule'));";
+    const fnStart=fixedSource.indexOf(`CREATE OR REPLACE FUNCTION kmo_ai.${fn}(`); const nextStart=fixedSource.indexOf('END $fn$;',fnStart);
+    const originalBlock=fixedSource.slice(fnStart,nextStart);
+    const block=originalBlock.replace(`${lockLine}\n  ${selectLine}`,`${selectLine.replace(' FOR UPDATE','')}\n  ${lockLine}`);
+    if(block===originalBlock) throw new Error(`Could not create stale-before-image mutation for ${kind}`);
+    const mutant=fixedSource.slice(0,fnStart)+block+fixedSource.slice(nextStart);
+    fileSql(rollbackFile,'migrator'); const mutantFile=path.join(dataDir,`mutant-${kind}-before-image.sql`); await writeFile(mutantFile,mutant,'utf8'); fileSql(mutantFile,'migrator'); await resetKmoRolePasswords();
+    const red=await beforeImagePair(kind);
+    const caught=red.webObserved&&red.audit==='0';
+    mutations.push({label:`${kind} before image read before advisory without row lock`,brokenInvariant:'audit before-image must be the committed value overwritten',caught});
+    record(`P1 mutation ${kind} stale before-image is detected`,caught,`web value observed=${red.webObserved}; audit matches=${red.audit}; ${red.web.entry}\n${red.bot.entry}`);
+    fileSql(rollbackFile,'migrator'); await migrateTwice(migration); await resetKmoRolePasswords();
+  }
 
   assertion('summary_ro can select approved summary views', 'kmo_summary_ro',
     'SELECT * FROM kmo_ai.orders_summary; SELECT * FROM kmo_ai.bookings_summary;');

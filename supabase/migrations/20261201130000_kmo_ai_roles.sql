@@ -149,6 +149,7 @@ DECLARE v_before jsonb; v_result jsonb;
 BEGIN
   IF nullif(btrim(p_actor),'') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
   IF length(p_actor)>200 THEN RAISE EXCEPTION 'KMO_AI_ACTOR_INVALID'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('kmo_production_schedule'));
   SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id FOR UPDATE;
   v_result:=public.update_order_status(p_order_id,p_status);
   PERFORM kmo_ai.write_audit('update_order_status','order',p_order_id::text,v_before,v_result,p_actor,NULL);
@@ -160,6 +161,7 @@ DECLARE v_before jsonb; v_result jsonb;
 BEGIN
   IF nullif(btrim(p_actor),'') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
   IF length(p_actor)>200 THEN RAISE EXCEPTION 'KMO_AI_ACTOR_INVALID'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('kmo_production_schedule'));
   SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id FOR UPDATE;
   v_result:=public.update_shopee_deadline(p_order_id,p_deadline);
   PERFORM kmo_ai.write_audit('update_shopee_deadline','order',p_order_id::text,v_before,v_result,p_actor,NULL);
@@ -198,7 +200,8 @@ BEGIN
   IF has_function_privilege('kmo_assistant','kmo_ai.write_audit(text,text,text,jsonb,jsonb,text,jsonb)','EXECUTE') THEN
     bad:=array_append(bad,'kmo_assistant has EXECUTE kmo_ai.write_audit');
   END IF;
-  FOR r IN SELECT g.role_name AS snap_role FROM kmo_ai.public_usage_grants g LOOP
+  FOR r IN SELECT g.role_name AS snap_role FROM kmo_ai.public_usage_grants g
+           JOIN pg_catalog.pg_roles p ON p.rolname=g.role_name LOOP
     IF NOT has_schema_privilege(r.snap_role,'public','USAGE') THEN
       bad:=array_append(bad,r.snap_role||' lost snapshotted public.USAGE');
     END IF;

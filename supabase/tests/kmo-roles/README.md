@@ -4,6 +4,10 @@
 
 `kmo_summary_ro` and `kmo_assistant` have no effective `USAGE` or `CREATE` on `public`. The migration removes `USAGE` from `PUBLIC`, then grants it directly to roles that existed at apply time (except `kmo_*` and `pg_*`) so their effective access stays the same. It does not change ACLs on public functions, procedures, tables, sequences, or columns. Both KMO roles read through ordinary `kmo_ai` views owned by `postgres`; direct `public.*` references fail with `permission denied for schema public`.
 
+The views created here are `orders_summary`, `bookings_summary`, `orders`, `bookings`, `customers`, `holidays`, `production_allocations`, and `ai_followups` when their source relations and approved columns exist. Before dropping or changing the type of a base column used by a view, drop that view and recreate it after the table change. After adding a base-table column, recreate its view if the new column should be visible. PostgreSQL fixes a view's output columns at creation; `CREATE OR REPLACE VIEW` cannot change existing output types or reorder/remove existing columns.
+
+Run the migration in one transaction (`psql --single-transaction -f ...` or an equivalent transactional migration runner). Do not split its statements across transactions.
+
 - `kmo_summary_ro`: `kmo_ai.orders_summary` and `kmo_ai.bookings_summary` only.
 - `kmo_assistant`: the two summary views plus `kmo_ai.orders`, `bookings`, `customers`, `holidays`, `production_allocations`, and `ai_followups` when the source table exists. There are no views for `system_settings`, `shop_config`, `audit_logs`, or `line_*` tables.
 - No write privileges are granted on views. The assistant writes through the six `kmo_ai` wrappers, which append audit rows in the same transaction. `actor_id` records `session_user`; the supplied `p_actor` is retained as `metadata.actor_claimed` and must be 1–200 nonblank characters.
@@ -50,14 +54,27 @@ The harness uses the local PostgreSQL 17 binaries at `D:/AI-Workspace/tools/pg17
 
 ### Public schema owner precheck before applying
 
-The KMO project schema owner was not observable during this task; do not infer it from these fixtures. Before applying to a real project, run these read-only checks and record their output:
+Before applying to the real Supabase project, run these read-only checks and record their output. They inspect ownership and callable signatures only; never connect this portable test harness to Supabase:
 
 ```sql
 select nspowner::regrole, nspacl from pg_namespace where nspname='public';
 select pg_has_role(current_user,'pg_database_owner','member');
+select c.oid::regclass, pg_get_userbyid(c.relowner) as owner
+from pg_class c join pg_namespace n on n.oid=c.relnamespace
+where n.nspname='public' and c.relname in ('audit_logs','orders','bookings','customers','holidays','production_allocations','ai_followups');
+select p.oid::regprocedure as signature
+from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+where n.nspname='public' and p.oid in (
+  'public.create_shopee_order(jsonb)'::regprocedure,
+  'public.create_customer_order(jsonb)'::regprocedure,
+  'public.update_order_status(uuid,text)'::regprocedure,
+  'public.update_shopee_deadline(uuid,date)'::regprocedure
+);
 ```
 
-The migration requires the applying role to own `public` or be a member of its owner role. If a different owner is not available to the applying role, it raises a clear exception before creating the KMO roles/schema. The portable suite supports `KMO_ROLE_LAYOUT=A` (default Supabase layout: `public` owned by `pg_database_owner`, migrator owns the database), `B` (public owned by migrator), and `C` (unrelated public owner; must fail closed). Each successful layout applies and rolls back the complete suite in one transaction per migration invocation. Mode A seeds the PUBLIC USAGE ACL with grantor `pg_database_owner` and gives `audit_logs` to `supabase_admin`.
+Stop if the public schema owner, `pg_has_role` result, owner of `audit_logs` or any view source table, or any RPC signature differs from the expected project values. The migration requires the applying role to own `public` or be a member of its owner role. The portable suite supports `KMO_ROLE_LAYOUT=A` (default Supabase layout: `public` owned by `pg_database_owner`, migrator owns the database), `B` (public owned by migrator), and `C` (unrelated public owner; must fail closed). Each successful layout applies and rolls back the complete suite in one transaction per migration invocation. Mode A seeds the PUBLIC USAGE ACL with grantor `pg_database_owner` and gives `audit_logs` to `supabase_admin`.
+
+After a successful apply, call each write wrapper exactly once on the real database inside a transaction that is then rolled back: `kmo_ai.create_shopee_order`, `kmo_ai.create_customer_order`, `kmo_ai.update_order_status`, and `kmo_ai.update_shopee_deadline`. Use a disposable known order for both update calls, and check the return values and audit rows before `ROLLBACK`. Portable fixture results are not hosted proof. `kmo_assistant` has `statement_timeout=10s`; if an advisory-lock wait exceeds 10 seconds, the call aborts and rolls back. Retry after the competing schedule update finishes.
 
 The rollback test first compares `nspacl::text` exactly in layout A; if a PostgreSQL version changes grantor/order so the text differs, it falls back to the complete `(grantee, privilege, grantable)` set and reports that limitation. `GRANTED BY` is excluded because PostgreSQL rejects the simulated prior grantor with `grantor must be current user`. The C1 effective privilege snapshot must still match exactly (zero differing role/object/privilege pairs).
 

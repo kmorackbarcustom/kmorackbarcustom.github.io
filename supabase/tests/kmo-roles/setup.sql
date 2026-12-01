@@ -66,6 +66,7 @@ CREATE FUNCTION public.update_order_status(p_order_id uuid,p_status text) RETURN
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE v_row public.orders%ROWTYPE;
 BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('kmo_production_schedule'));
   UPDATE public.orders SET status=p_status WHERE id=p_order_id RETURNING * INTO v_row;
   IF NOT FOUND THEN RAISE EXCEPTION 'Order not found'; END IF;
   RETURN jsonb_build_object('id',v_row.id,'status',v_row.status,'order_id',v_row.order_id);
@@ -74,6 +75,7 @@ CREATE FUNCTION public.update_shopee_deadline(p_order_id uuid,p_deadline date) R
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE v_row public.orders%ROWTYPE;
 BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('kmo_production_schedule'));
   UPDATE public.orders SET shopee_deadline=p_deadline,due_date=p_deadline WHERE id=p_order_id RETURNING * INTO v_row;
   IF NOT FOUND THEN RAISE EXCEPTION 'Shopee order not found'; END IF;
   RETURN jsonb_build_object('id',v_row.id,'shopee_deadline',v_row.shopee_deadline,'due_date',v_row.due_date);
