@@ -1,0 +1,92 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here=path.dirname(fileURLToPath(import.meta.url));
+const repo=path.resolve(here,'../../..');
+const bin='D:/AI-Workspace/tools/pg17/pgsql/bin';
+const port='54339';
+const dir=await mkdtemp(path.join(os.tmpdir(),'kmo-queue-wrappers-'));
+const psql=path.join(bin,'psql.exe'), initdb=path.join(bin,'initdb.exe'), pgctl=path.join(bin,'pg_ctl.exe');
+const passed=[],failed=[],mutations=[]; let started=false;
+function run(file,args,{input,ok=true,stdio,timeout=30000}={}) { const r=spawnSync(file,args,{input,encoding:'utf8',windowsHide:true,stdio,timeout,maxBuffer:4e6}); const out=(r.stdout||'')+(r.stderr||''); if(r.error|| (ok&&r.status!==0)) throw new Error(`${path.basename(file)} failed: ${out}`); return {status:r.status,out}; }
+const args=(user='cluster_admin',extra=[])=>['-X','-h','127.0.0.1','-p',port,'-U',user,'-d','postgres','-v','ON_ERROR_STOP=1',...extra];
+function sql(q){return run(psql,args('cluster_admin',['-At','-c',q])).out.trim();}
+function fileSql(file,user='migrator'){return run(psql,args(user,['--single-transaction','-f',file])).out;}
+function role(role,q){return run(psql,args(role,['-At','-v','VERBOSITY=verbose','-c',q]),{ok:false});}
+function record(name,ok,detail=''){(ok?passed:failed).push(name);console.log(`${ok?'PASS':'FAIL'} ${name}${detail?` — ${detail}`:''}`);}
+function quote(s){return `'${s.replaceAll("'","''")}'`;}
+function mutate(label,mutant,probe){
+  return async()=>{
+    const f=path.join(dir,`mutation-${mutations.length}.sql`); await writeFile(f,mutant,'utf8'); fileSql(path.join(repo,'supabase/rollback/20261201140000_kmo_ai_queue_wrappers.down.sql')); fileSql(f);
+    const caught=probe(); mutations.push({label,caught}); record(`mutation detected: ${label}`,caught);
+  };
+}
+try {
+  run(initdb,['-D',dir,'-U','cluster_admin','--auth-local=trust','--auth-host=trust','--encoding=UTF8','--no-instructions'],{timeout:120000});
+  const start=run(pgctl,['-D',dir,'-l',path.join(dir,'pg.log'),'-o',`-h 127.0.0.1 -p ${port} -c listen_addresses=127.0.0.1`,'-w','start'],{ok:false,stdio:'ignore'});
+  if(start.status!==0) throw new Error(`PostgreSQL startup failed: ${start.out}\n${await readFile(path.join(dir,'pg.log'),'utf8').catch(()=>'(no postgres log)')}`); started=true;
+  const version=sql('SHOW server_version'); if(!version.startsWith('17.')) throw new Error(`PostgreSQL 17 required, got ${version}`);
+  console.log(`PostgreSQL ${version}; KMO_ROLE_LAYOUT=${process.env.KMO_ROLE_LAYOUT||'A'}; loopback only`);
+  sql("CREATE ROLE postgres LOGIN NOSUPERUSER CREATEDB CREATEROLE NOREPLICATION BYPASSRLS; CREATE ROLE migrator LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS; CREATE ROLE service_role LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS; CREATE ROLE public_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; GRANT postgres TO migrator; GRANT CREATE ON DATABASE postgres TO postgres; GRANT USAGE,CREATE ON SCHEMA public TO postgres;");
+  const layout=process.env.KMO_ROLE_LAYOUT||'A'; if(layout==='A') sql('ALTER DATABASE postgres OWNER TO migrator'); else if(layout==='B') sql('ALTER SCHEMA public OWNER TO migrator'); else throw new Error('This focused runner supports layout A or B');
+  fileSql(path.join(here,'setup.sql'));
+  if(layout==='A') sql('ALTER TABLE public.audit_logs OWNER TO supabase_admin');
+  sql('ALTER TABLE public.orders ADD COLUMN production_days integer; ALTER TABLE public.production_allocations ADD COLUMN order_id uuid REFERENCES public.orders(id) ON DELETE RESTRICT');
+  const schedule=await readFile(path.join(repo,'supabase/schedule_rpc.sql'),'utf8');
+  const today=schedule.match(/create or replace function public\.kmo_today\(\)[\s\S]*?\$\$;/i)?.[0]; if(!today) throw new Error('Could not extract public.kmo_today from source');
+  const todayFile=path.join(dir,'kmo_today.sql'); await writeFile(todayFile,today,'utf8'); fileSql(todayFile);
+  fileSql(path.join(repo,'supabase/migrations/20260815170000_queue_density_rpc.sql'));
+  fileSql(path.join(repo,'supabase/migrations/20261201130000_kmo_ai_roles.sql'));
+  const t3=run('git',['show','f428ca88:supabase/migrations/20261201120000_kmo_queue_propose_place.sql']).out;
+  const t3File=path.join(dir,'t3-queue-source.sql'); await writeFile(t3File,t3,'utf8'); fileSql(t3File);
+  // Supabase applies this source as postgres; align fixture ownership so its SECURITY DEFINER calls retain the source migration's owner ACL.
+  sql('ALTER TABLE public.kmo_queue_unit_table OWNER TO postgres; ALTER TABLE public.kmo_queue_config OWNER TO postgres; ALTER TABLE public.kmo_queue_placements OWNER TO postgres');
+  sql('ALTER FUNCTION public.kmo_queue_units(jsonb) OWNER TO postgres; ALTER FUNCTION public.kmo_queue_check_day(date,numeric,text,date,uuid) OWNER TO postgres; ALTER FUNCTION public.kmo_queue_propose(jsonb,text,date,date,uuid) OWNER TO postgres; ALTER FUNCTION public.kmo_queue_place(uuid,jsonb,date,text,text,jsonb) OWNER TO postgres');
+  const wrappers=await readFile(path.join(repo,'supabase/migrations/20261201140000_kmo_ai_queue_wrappers.sql'),'utf8');
+  fileSql(path.join(repo,'supabase/migrations/20261201140000_kmo_ai_queue_wrappers.sql'));
+  record('both wrappers pin search_path to pg_catalog,public,pg_temp',sql("SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='kmo_ai' AND p.proname IN ('kmo_queue_propose','kmo_queue_place') AND p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp']")==='2');
+  const items="'[ {\"type\":\"cashbar\",\"qty\":1} ]'::jsonb";
+  const proposal=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,'queue-test');`);
+  const proposalOk=proposal.status===0&&proposal.out.includes('suggestions');
+  const proposalAudit=sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_propose' AND actor_id='kmo_assistant' AND metadata->>'actor_claimed'='queue-test'");
+  record('kmo_assistant proposes through wrapper with audit',proposalOk&&proposalAudit==='1',`call=${proposal.status}, audit=${proposalAudit}, ${proposal.out.trim()}`);
+  const orderId=sql("SELECT gen_random_uuid()::text");
+  sql(`INSERT INTO public.orders(id,customer_name,items,due_date,status,priority,channel,order_id) VALUES('${orderId}','queue wrapper test','[]',current_date+20,'pending','normal','customer','QUEUE-WRAPPER')`);
+  const placed=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_place('${orderId}'::uuid,${items},current_date+1,'Owner','confirmed via test','[]'::jsonb,'queue-test');`);
+  const placeAudit=sql(`SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_place' AND entity_id=${quote(orderId)} AND actor_id='kmo_assistant' AND metadata->>'actor_claimed'='queue-test'`);
+  record('kmo_assistant places through wrapper with audit',placed.status===0&&placed.out.includes('"ok": true')&&placeAudit==='1',`call=${placed.status}, audit=${placeAudit}, ${placed.out.trim()}`);
+  const directPropose=role('kmo_assistant',`SELECT public.kmo_queue_propose(${items},'Customer',current_date+10);`);
+  const directPlace=role('kmo_assistant',`SELECT public.kmo_queue_place('${orderId}'::uuid,${items},current_date+2,'Owner','direct attempt');`);
+  record('assistant cannot call public queue functions directly',directPropose.status!==0&&directPropose.out.includes('permission denied for schema public')&&directPlace.status!==0&&directPlace.out.includes('permission denied for schema public'),`propose=${directPropose.out.trim()}; place=${directPlace.out.trim()}`);
+  const del=role('kmo_assistant','DELETE FROM public.kmo_queue_placements'); record('assistant cannot DELETE queue rows',del.status!==0&&del.out.includes('permission denied'));
+  for(const who of ['anon','authenticated','service_role','kmo_summary_ro']) {
+    const r=role(who,`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,'blocked');`);
+    record(`${who} cannot execute queue wrapper`,r.status!==0&&r.out.includes('permission denied'));
+  }
+  fileSql(path.join(repo,'supabase/rollback/20261201140000_kmo_ai_queue_wrappers.down.sql'));
+  record('rollback removes both wrapper signatures',sql("SELECT to_regprocedure('kmo_ai.kmo_queue_propose(jsonb,text,date,date,uuid,text)') IS NULL AND to_regprocedure('kmo_ai.kmo_queue_place(uuid,jsonb,date,text,text,jsonb,text)') IS NULL")==='t');
+  // Mutation tests each rebuild T2 then execute a modified copy of the exact T3 wrapper migration.
+  const cases=[
+    ['REVOKE omitted',wrappers.replaceAll('REVOKE ALL ON FUNCTION kmo_ai.','-- mutation: REVOKE omitted for kmo_ai.'),()=>sql("SELECT has_function_privilege('anon','kmo_ai.kmo_queue_propose(jsonb,text,date,date,uuid,text)','EXECUTE') OR has_function_privilege('anon','kmo_ai.kmo_queue_place(uuid,jsonb,date,text,text,jsonb,text)','EXECUTE')")==='t'],
+    ['GRANT omitted',wrappers.replaceAll('GRANT EXECUTE ON FUNCTION kmo_ai.','-- mutation: GRANT omitted for kmo_ai.'),()=>role('kmo_assistant',`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,'mutant');`).status!==0],
+    ['propose audit omitted',wrappers.replace(/  PERFORM kmo_ai\.write_audit\('kmo_queue_propose'[\s\S]*?\);/,'  NULL;'),()=>{const call=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,'mutant');`); return call.status===0&&sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_propose' AND metadata->>'actor_claimed'='mutant'")==='0';}],
+    ['place audit omitted',wrappers.replace(/  PERFORM kmo_ai\.write_audit\('kmo_queue_place'[\s\S]*?\);/,'  NULL;'),()=>{const id=sql("SELECT gen_random_uuid()::text"); sql(`INSERT INTO public.orders(id,status,due_date,channel,priority,order_id) VALUES('${id}','pending',current_date+20,'customer','normal','QUEUE-MUTANT')`); const call=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_place('${id}'::uuid,${items},current_date+2,'Owner','mutant','[]'::jsonb,'mutant');`); return call.status===0&&sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_place' AND metadata->>'actor_claimed'='mutant'")==='0';}]
+  ];
+  for(const [label,mutant,probe] of cases) {
+    fileSql(path.join(repo,'supabase/migrations/20261201130000_kmo_ai_roles.sql'));
+    const f=path.join(dir,`mutant-${mutations.length}.sql`); await writeFile(f,mutant,'utf8'); fileSql(f);
+    const caught=probe(); mutations.push({label,caught}); record(`mutation detected: ${label}`,caught);
+    fileSql(path.join(repo,'supabase/rollback/20261201140000_kmo_ai_queue_wrappers.down.sql'));
+    // Keep each mutation independent; drop/recreate the T2 schema via its rollback.
+    fileSql(path.join(repo,'supabase/rollback/20261201130000_kmo_ai_roles.down.sql'));
+    fileSql(path.join(repo,'supabase/migrations/20261201130000_kmo_ai_roles.sql'));
+  }
+} catch(e) { console.error(e.stack||e); failed.push('runner exception'); }
+finally { if(started) run(pgctl,['-D',dir,'-m','immediate','-w','stop'],{ok:false,stdio:'ignore'}); await rm(dir,{recursive:true,force:true}); }
+const summary=`passed=${passed.length} failed=${failed.length} mutation_red=${mutations.filter(x=>x.caught).length}/${mutations.length}`;
+console.log(`SUMMARY ${summary}`);
+if(process.env.KMO_QUEUE_REPORT_PATH) await writeFile(process.env.KMO_QUEUE_REPORT_PATH,`# KMO queue wrapper tests\n\n- ${summary}\n- PostgreSQL 17, loopback disposable cluster\n- Source fixture: actual T3 migration at f428ca88 and T2 roles migration\n\n## Cases\n\n${[...passed.map(x=>`- PASS ${x}`),...failed.map(x=>`- FAIL ${x}`),...mutations.map(x=>`- MUTATION ${x.caught?'RED':'MISSED'} ${x.label}`)].join('\n')}\n`,'utf8');
+if(failed.length||mutations.length!==4||mutations.some(m=>!m.caught)) process.exitCode=1;
