@@ -200,10 +200,6 @@
       if (passcodeInput.value.trim()) loadHistory();
     });
 
-    function requireStaffKey() {
-      return true;
-    }
-
     async function loadHistory() {
       setStatus('กำลังโหลด...', '');
       try {
@@ -232,7 +228,11 @@
         applyFilter();
       } catch (error) {
         setStatus(
-          error.cooldown ? error.message : `โหลดไม่สำเร็จ: ${error.message}`,
+          error.cooldown
+            ? error.message
+            : error.message === 'staff_session_expired'
+            ? 'สิทธิ์เข้าใช้งานหมดอายุ กรุณากรอกรหัสอีกครั้ง'
+            : `โหลดไม่สำเร็จ: ${error.message}`,
           'error',
         );
       }

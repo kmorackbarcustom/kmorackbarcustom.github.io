@@ -300,7 +300,10 @@
     });
 
     function requireStaffKey(statusEl) {
-      return true;
+      if (StaffAuth.getSession() || passcodeInput.value.trim()) return true;
+      setStatus(statusEl, 'กรอกรหัสเข้าใช้งานก่อนบันทึก', 'error');
+      passcodeInput.focus();
+      return false;
     }
 
     async function proxyFetch(path, options, staffKey) {

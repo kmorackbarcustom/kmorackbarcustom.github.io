@@ -51,7 +51,7 @@ Deno.test("internal proxy issues v2 only for the legacy passcode and never forwa
   assertEquals(body.ok, true);
   assertEquals(body.session.startsWith("v2."), true);
   assertEquals(response.headers.get("x-staff-session"), body.session);
-  assertEquals(Number.isFinite(Date.parse(body.expires_at)), true);
+  assertEquals(Date.parse(body.expires_at), Number(body.session.split(".")[2]));
   assertEquals(forwarded, 0);
 
   const denied = await handleInternalProxy(
@@ -109,6 +109,19 @@ Deno.test("internal proxy accepts legacy key and valid v2 session, rejects inval
   globalThis.fetch = originalFetch;
 });
 
+Deno.test("internal proxy rejects missing auth without loading the verifier", async () => {
+  let verifierLoads = 0;
+  const response = await handleInternalProxy(request("orders"), {
+    ...deps(),
+    verifier: async () => {
+      verifierLoads++;
+      return verifier;
+    },
+  });
+  assertEquals(response.status, 401);
+  assertEquals(verifierLoads, 0);
+});
+
 Deno.test("internal proxy renews near-expiry sessions and exposes the session header in CORS", async () => {
   setTestEnvironment();
   const originalFetch = globalThis.fetch;
@@ -146,5 +159,23 @@ Deno.test("internal proxy renews near-expiry sessions and exposes the session he
     ),
     true,
   );
+  globalThis.fetch = originalFetch;
+});
+
+Deno.test("internal proxy does not attach a renewed session to failed backend responses", async () => {
+  setTestEnvironment();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("forbidden", { status: 403 });
+  const nearExpiry = await issueStaffSessionTokenV2(
+    serviceRoleKey,
+    verifier.hashHex,
+    Date.now() - 25 * 24 * 60 * 60 * 1000,
+  );
+  const response = await handleInternalProxy(
+    request("orders", { "x-staff-session": nearExpiry }),
+    deps(),
+  );
+  assertEquals(response.status, 403);
+  assertEquals(response.headers.has("x-staff-session"), false);
   globalThis.fetch = originalFetch;
 });

@@ -1,17 +1,21 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   decodeStaffPasscodeHeader,
+  createShortTtlCache,
   forwardedClientIp,
   issueStaffSessionToken,
   issueStaffSessionTokenV2,
   STAFF_SESSION_V2_MAX_TTL_MS,
   STAFF_SESSION_V2_TTL_MS,
+  STAFF_VERIFIER_CACHE_TTL_MS,
   staffIpFingerprint,
   staffPasscodeMatches,
   staffSessionTokenMatches,
   staffSessionTokenMatchesAny,
   staffSessionV2NeedsRenewal,
   staffSessionV2TokenMatches,
+  renewStaffSessionTokenV2,
+  renewVerifiedStaffReplySession,
   staffVerifierHashFromValue,
 } from "./staff-auth.ts";
 
@@ -269,6 +273,96 @@ Deno.test("staff v2 session is verifier-bound, bounded, tamper-resistant, and re
     rejectedLongTtl = true;
   }
   assertEquals(rejectedLongTtl, true);
+});
+
+Deno.test("verifier cache deduplicates loads and serves cached data during its 60-second window", async () => {
+  let now = 10_000;
+  let loads = 0;
+  let shouldFail = false;
+  const load = createShortTtlCache(async () => {
+    loads++;
+    if (shouldFail) throw new Error("synthetic database outage");
+    return "cached-verifier";
+  }, STAFF_VERIFIER_CACHE_TTL_MS, () => now);
+  assertEquals(await load(), "cached-verifier");
+  shouldFail = true;
+  now += STAFF_VERIFIER_CACHE_TTL_MS - 1;
+  assertEquals(await load(), "cached-verifier");
+  assertEquals(loads, 1);
+  now++;
+  let rejected = false;
+  try {
+    await load();
+  } catch {
+    rejected = true;
+  }
+  assertEquals(rejected, true);
+  assertEquals(loads, 2);
+});
+
+Deno.test("v2 session renewal preserves issued-at and stops when expiry cannot advance", async () => {
+  const now = 1_800_000_000_000;
+  const issuedAt = now - 80 * 24 * 60 * 60 * 1000;
+  const secret = "synthetic-service-secret";
+  const verifierHash = "a1".repeat(32);
+  const nearExpiry = await issueStaffSessionTokenV2(
+    secret,
+    verifierHash,
+    issuedAt,
+    85 * 24 * 60 * 60 * 1000,
+    issuedAt,
+  );
+  const renewed = await renewStaffSessionTokenV2(
+    nearExpiry,
+    secret,
+    verifierHash,
+    now,
+  );
+  assertEquals(typeof renewed, "string");
+  assertEquals(renewed!.split(".")[1], String(issuedAt));
+  assertEquals(Number(renewed!.split(".")[2]), issuedAt + STAFF_SESSION_V2_MAX_TTL_MS);
+  assertEquals(
+    await renewStaffSessionTokenV2(renewed!, secret, verifierHash, now),
+    null,
+  );
+});
+
+Deno.test("staff-reply renews only verified v2 sessions", async () => {
+  const now = 1_800_000_000_000;
+  const issuedAt = now - 80 * 24 * 60 * 60 * 1000;
+  const secret = "synthetic-service-secret";
+  const verifierHash = "c2".repeat(32);
+  const token = await issueStaffSessionTokenV2(
+    secret,
+    verifierHash,
+    issuedAt,
+    85 * 24 * 60 * 60 * 1000,
+    issuedAt,
+  );
+  assertEquals(
+    await renewVerifiedStaffReplySession(token, false, secret, verifierHash, now),
+    null,
+  );
+  const renewed = await renewVerifiedStaffReplySession(
+    token,
+    true,
+    secret,
+    verifierHash,
+    now,
+  );
+  assertEquals(typeof renewed, "string");
+  assertEquals(renewed!.split(".")[1], String(issuedAt));
+  assertEquals(Number(renewed!.split(".")[2]), issuedAt + STAFF_SESSION_V2_MAX_TTL_MS);
+  assertEquals(
+    await renewVerifiedStaffReplySession(
+      await issueStaffSessionToken(secret, "synthetic-passcode", now),
+      true,
+      secret,
+      verifierHash,
+      now,
+    ),
+    null,
+  );
 });
 
 Deno.test("staff-reply accepts shared v2 and legacy 8-hour sessions", async () => {

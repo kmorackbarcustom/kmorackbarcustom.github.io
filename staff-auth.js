@@ -137,7 +137,9 @@
     }
     logout();
     await ensureSession(input, true);
-    return requestWithSession(url, options, input, false);
+    const retryOptions = { ...options };
+    delete retryOptions.signal;
+    return requestWithSession(url, retryOptions, input, false);
   }
 
   function staffFetch(path, options = {}, input) {

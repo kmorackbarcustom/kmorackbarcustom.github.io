@@ -439,7 +439,7 @@
       activeHistoryLoads++;
       if (!silent) setStatus(chatStatus, 'กำลังโหลดประวัติแชท...', '');
       try {
-        const result = await callFunction('history', { customerId, offset }, staffKey, false, signal);
+        const result = await callFunction('history', { customerId, offset }, false, signal);
         if (sequence !== historySeq || selectedCustomer?.id !== customerId) return;
         const refreshedHistory = mergeLoadedHistory(offset === 0
           ? silent ? [...result.messages, ...historyMessages] : result.messages
@@ -510,7 +510,7 @@
               if (!staffKey || !selectedCustomer) return;
               imageButton.disabled = true;
               try {
-                const blob = await callFunction('image', { customerId: selectedCustomer.id, messageRecordId: msg.id }, staffKey, true);
+                const blob = await callFunction('image', { customerId: selectedCustomer.id, messageRecordId: msg.id }, true);
                 const url = URL.createObjectURL(blob);
                 if (!bubble.isConnected) {
                   URL.revokeObjectURL(url);
@@ -602,7 +602,7 @@
       return false;
     }
 
-    async function callFunction(action, payload, staffKey, asBlob = false, signal) {
+    async function callFunction(action, payload, asBlob = false, signal) {
       const res = await StaffAuth.sessionFetch(`${FUNCTION_URL}/${action}`, {
         method: 'POST',
         signal,
@@ -655,7 +655,7 @@
           search: searchQuery.value.trim(),
           status: modeFilter.value,
           offset,
-        }, staffKey, false, signal);
+        }, false, signal);
         if (sequence !== customerListSeq) return;
         pageOffset = offset;
         hasMoreCustomers = result.hasMore;
@@ -875,7 +875,7 @@
       resumeBtn.disabled = true;
       setStatus(replyStatus, 'กำลังส่ง...', '');
       try {
-        const result = await callFunction('send', { customerId, message, requestId }, staffKey);
+        const result = await callFunction('send', { customerId, message, requestId });
         if (selectedCustomer?.id !== customerId || replyRequest?.id !== requestId) {
           await loadCustomers(0);
           return;
@@ -935,7 +935,7 @@
       resumeBtn.disabled = true;
       setStatus(replyStatus, 'กำลังรับช่วงตอบ...', '');
       try {
-        await callFunction('takeover', { customerId }, staffKey);
+        await callFunction('takeover', { customerId });
         if (selectedCustomer?.id !== customerId) {
           await loadCustomers(0);
           return;
@@ -966,7 +966,7 @@
       resumeBtn.disabled = true;
       setStatus(replyStatus, 'กำลังให้ระบบตอบต่อ...', '');
       try {
-        const result = await callFunction('resume', { customerId }, staffKey);
+        const result = await callFunction('resume', { customerId });
         if (selectedCustomer?.id !== customerId) {
           await loadCustomers(0);
           return;

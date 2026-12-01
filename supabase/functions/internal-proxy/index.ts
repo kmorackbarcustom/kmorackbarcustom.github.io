@@ -2,10 +2,8 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createServiceClient, requiredEnv } from "../_shared/database.ts";
 import {
   issueStaffSessionTokenV2,
-  STAFF_SESSION_V2_MAX_TTL_MS,
-  STAFF_SESSION_V2_TTL_MS,
-  staffSessionV2IssuedAt,
-  staffSessionV2NeedsRenewal,
+  createShortTtlCache,
+  renewStaffSessionTokenV2,
   staffSessionV2TokenMatches,
 } from "../_shared/staff-auth.ts";
 
@@ -87,7 +85,6 @@ function parseVerifier(raw: unknown): StaffPasscodeVerifier {
 }
 
 async function loadStaffPasscodeVerifier(): Promise<StaffPasscodeVerifier> {
-  // Read the current hash each time so verifier changes revoke v2 sessions immediately.
   const supabase = createServiceClient();
   const { data, error } = await supabase
     .from("system_settings")
@@ -98,6 +95,10 @@ async function loadStaffPasscodeVerifier(): Promise<StaffPasscodeVerifier> {
   if (error) throw new Error(`Failed to load staff passcode verifier: ${error.message}`);
   return parseVerifier(data?.value);
 }
+
+const loadCachedStaffPasscodeVerifier = createShortTtlCache(
+  loadStaffPasscodeVerifier,
+);
 
 async function isValidStaffPasscode(
   input: string | null,
@@ -177,15 +178,16 @@ export async function handleInternalProxy(
   try {
     const deps: InternalProxyDependencies = {
       serviceRoleKey: () => requiredEnv("SUPABASE_SERVICE_ROLE_KEY"),
-      verifier: loadStaffPasscodeVerifier,
+      verifier: loadCachedStaffPasscodeVerifier,
       passcodeMatches: isValidStaffPasscode,
       ...overrides,
     };
     const url = new URL(req.url);
     const path = url.pathname.replace(/^\/(functions\/v1\/)?internal-proxy\//, "");
-    const verifier = await deps.verifier();
     const suppliedSession = req.headers.get("x-staff-session");
     const suppliedKey = req.headers.get("x-staff-key");
+    if (!suppliedSession && !suppliedKey) return unauthorized();
+    const verifier = await deps.verifier();
     const isSessionAuth = Boolean(suppliedSession);
     if (isSessionAuth) {
       if (
@@ -208,7 +210,7 @@ export async function handleInternalProxy(
         serviceRoleKey,
         verifier.hashHex,
       );
-      const expiresAt = Number(session.split(".")[1]);
+      const expiresAt = Number(session.split(".")[2]);
       return attachSession(
         new Response(
           JSON.stringify({
@@ -269,24 +271,11 @@ export async function handleInternalProxy(
       statusText: backendRes.statusText,
       headers: resHeaders,
     });
-    const renewalNow = Date.now();
-    const issuedAt = isSessionAuth
-      ? staffSessionV2IssuedAt(suppliedSession!)
-      : null;
-    const renewalTtl = issuedAt === null
-      ? 0
-      : Math.min(
-        STAFF_SESSION_V2_TTL_MS,
-        issuedAt + STAFF_SESSION_V2_MAX_TTL_MS - renewalNow,
-      );
-    const renewedSession = isSessionAuth && issuedAt !== null &&
-        renewalTtl > 0 && staffSessionV2NeedsRenewal(suppliedSession!, renewalNow)
-      ? await issueStaffSessionTokenV2(
+    const renewedSession = isSessionAuth && backendRes.ok
+      ? await renewStaffSessionTokenV2(
+        suppliedSession!,
         deps.serviceRoleKey(),
         verifier.hashHex,
-        renewalNow,
-        renewalTtl,
-        issuedAt,
       )
       : null;
     return attachSession(response, renewedSession);

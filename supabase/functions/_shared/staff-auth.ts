@@ -6,6 +6,28 @@ export const STAFF_SESSION_V2_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const STAFF_SESSION_V2_MAX_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const STAFF_SESSION_V2_RENEWAL_THRESHOLD_MS = STAFF_SESSION_V2_TTL_MS /
   2;
+export const STAFF_VERIFIER_CACHE_TTL_MS = 60 * 1000;
+
+export function createShortTtlCache<T>(
+  loader: () => Promise<T>,
+  ttlMs = STAFF_VERIFIER_CACHE_TTL_MS,
+  now: () => number = Date.now,
+): () => Promise<T> {
+  let cached: { value: T; expiresAt: number } | null = null;
+  let pending: Promise<T> | null = null;
+  return async () => {
+    const currentTime = now();
+    if (cached && currentTime < cached.expiresAt) return cached.value;
+    if (pending) return pending;
+    pending = loader().then((value) => {
+      cached = { value, expiresAt: now() + ttlMs };
+      return value;
+    }).finally(() => {
+      pending = null;
+    });
+    return pending;
+  };
+}
 
 function base64Url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes))
@@ -145,6 +167,46 @@ export function staffSessionV2NeedsRenewal(
   const expiresAt = Number(expiresText);
   return version === "v2" && Number.isFinite(expiresAt) &&
     expiresAt - now < STAFF_SESSION_V2_RENEWAL_THRESHOLD_MS;
+}
+
+export async function renewStaffSessionTokenV2(
+  token: string,
+  serviceSecret: string,
+  verifierHashHex: string,
+  now = Date.now(),
+): Promise<string | null> {
+  if (!staffSessionV2NeedsRenewal(token, now)) return null;
+  const issuedAt = staffSessionV2IssuedAt(token);
+  const expiresAt = Number(token.split(".")[2]);
+  if (issuedAt === null || !Number.isSafeInteger(expiresAt)) return null;
+  const renewalTtl = Math.min(
+    STAFF_SESSION_V2_TTL_MS,
+    issuedAt + STAFF_SESSION_V2_MAX_TTL_MS - now,
+  );
+  if (renewalTtl <= 0 || now + renewalTtl <= expiresAt) return null;
+  return await issueStaffSessionTokenV2(
+    serviceSecret,
+    verifierHashHex,
+    now,
+    renewalTtl,
+    issuedAt,
+  );
+}
+
+export async function renewVerifiedStaffReplySession(
+  token: string,
+  sessionValid: boolean,
+  serviceSecret: string,
+  verifierHashHex: string,
+  now = Date.now(),
+): Promise<string | null> {
+  if (!sessionValid || !token.startsWith("v2.")) return null;
+  return await renewStaffSessionTokenV2(
+    token,
+    serviceSecret,
+    verifierHashHex,
+    now,
+  );
 }
 
 export function staffSessionV2IssuedAt(token: string): number | null {

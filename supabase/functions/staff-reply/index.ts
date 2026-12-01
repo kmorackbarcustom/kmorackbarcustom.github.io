@@ -14,11 +14,13 @@ import {
 } from "../_shared/line-inbox.ts";
 import {
   decodeStaffPasscodeHeader,
+  createShortTtlCache,
   forwardedClientIp,
   issueStaffSessionToken,
   staffVerifierHashFromValue,
   staffIpFingerprint,
   staffPasscodeMatches,
+  renewVerifiedStaffReplySession,
   staffSessionTokenMatchesAny,
 } from "../_shared/staff-auth.ts";
 import { createAuditLog } from "../_shared/vendor/audit-log/core/index.ts";
@@ -50,7 +52,7 @@ function attachStaffSession(
   response: Response,
   token: string | null,
 ): Response {
-  if (!token) return response;
+  if (!token || !response.ok) return response;
   const headers = new Headers(response.headers);
   headers.set("x-staff-session", token);
   return new Response(response.body, {
@@ -59,6 +61,21 @@ function attachStaffSession(
     headers,
   });
 }
+
+async function loadStaffVerifierHash(): Promise<string> {
+  const supabase = createServiceClient();
+  const { data, error } = await supabase
+    .from("system_settings")
+    .select("value")
+    .eq("key", "staff_passcode_verifier")
+    .maybeSingle();
+  if (error) throw new Error("Failed to load staff verifier");
+  return staffVerifierHashFromValue(data?.value);
+}
+
+const loadCachedStaffVerifierHash = createShortTtlCache(
+  loadStaffVerifierHash,
+);
 
 function errorCode(error: unknown): string {
   if (error && typeof error === "object") {
@@ -559,13 +576,11 @@ serve(async (req) => {
     if (suppliedSession) {
       let verifierHash = "";
       if (suppliedSession.startsWith("v2.")) {
-        const { data: verifierData, error: verifierError } = await supabase
-          .from("system_settings")
-          .select("value")
-          .eq("key", "staff_passcode_verifier")
-          .maybeSingle();
-        verifierHash = staffVerifierHashFromValue(verifierData?.value);
-        if (verifierError) verifierHash = "";
+        try {
+          verifierHash = await loadCachedStaffVerifierHash();
+        } catch {
+          verifierHash = "";
+        }
       }
       const sessionValid = await staffSessionTokenMatchesAny(
         suppliedSession,
@@ -575,6 +590,18 @@ serve(async (req) => {
       );
       if (!sessionValid) {
         return jsonResponse({ ok: false, error: "staff_session_expired" }, 401);
+      }
+      if (suppliedSession.startsWith("v2.")) {
+        try {
+          sessionToIssue = await renewVerifiedStaffReplySession(
+            suppliedSession,
+            sessionValid,
+            sessionSecret,
+            verifierHash,
+          );
+        } catch {
+          sessionToIssue = null;
+        }
       }
     } else {
       const clientIp = forwardedClientIp(req);

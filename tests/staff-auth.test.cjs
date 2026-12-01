@@ -77,6 +77,24 @@ test('a second 401 clears the replacement token and stops without looping', asyn
   global.prompt = undefined;
 });
 
+test('401 retry drops an aborted request signal', async () => {
+  local.set('kmo_staff_session', 'expired-token');
+  global.prompt = () => 'one-time-passcode';
+  const controller = new AbortController();
+  controller.abort();
+  let retrySignal = Symbol('not-requested');
+  global.fetch = async (url, options) => {
+    if (String(url).endsWith('/auth/session')) return response(200, { session: 'fresh-token' });
+    if (options.headers.get('x-staff-session') === 'expired-token') return response(401);
+    retrySignal = options.signal;
+    return response(200, { ok: true });
+  };
+  const result = await auth.staffFetch('orders', { signal: controller.signal });
+  assert.equal(result.status, 200);
+  assert.equal(retrySignal, undefined);
+  global.prompt = undefined;
+});
+
 test('renewal response replaces stored session and logout clears both storage scopes', async () => {
   local.set('kmo_staff_session', 'current-token');
   global.fetch = async (_url, options) => {
@@ -246,7 +264,20 @@ test('remaining staff-auth inline pages execute and install logout', () => {
       assert.equal(nodes.get('staffPasscode').focused, true, 'line-reply action focuses the passcode field when unauthenticated');
       assert.match(nodes.get('replyStatus').textContent, /กรอกรหัส/);
     }
+    if (filename === 'admin-shop-config.html') {
+      nodes.get('shopInfoForm').listeners.submit({ preventDefault() {} });
+      assert.equal(nodes.get('staffPasscode').focused, true, 'shop settings focuses passcode when unauthenticated');
+      assert.match(nodes.get('shopInfoStatus').textContent, /กรอกรหัส/);
+    }
   }
+});
+
+test('inbox function wrapper has no obsolete staffKey argument and audit expiry copy is localized', () => {
+  const inbox = fs.readFileSync(path.join(__dirname, '..', 'admin-line-reply.html'), 'utf8');
+  assert.ok(inbox.includes('function callFunction(action, payload, asBlob = false, signal)'), 'obsolete staffKey parameter is absent');
+  assert.doesNotMatch(inbox, /callFunction\([^\n]*staffKey/);
+  const auditLog = fs.readFileSync(path.join(__dirname, '..', 'admin-audit-log.html'), 'utf8');
+  assert.ok(auditLog.includes('สิทธิ์เข้าใช้งานหมดอายุ กรุณากรอกรหัสอีกครั้ง'), 'audit expiry message is localized');
 });
 
 test('all staff-auth pages use the shared session and never persist passcodes', () => {
