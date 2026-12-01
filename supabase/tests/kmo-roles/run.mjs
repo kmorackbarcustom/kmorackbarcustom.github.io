@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(testDir, '../../..');
 const migrationFile = process.env.KMO_ROLE_MIGRATION_PATH || path.join(repo, 'supabase/migrations/20261201130000_kmo_ai_roles.sql');
+const layoutMode = process.env.KMO_ROLE_LAYOUT || 'B';
 const rollbackFile = process.env.KMO_ROLE_ROLLBACK_PATH || path.join(repo, 'supabase/rollback/20261201130000_kmo_ai_roles.down.sql');
 const auditFile = process.env.KMO_ROLE_AUDIT_PATH || path.join(testDir, 'audit_exec.sql');
 const pgBin = 'D:/AI-Workspace/tools/pg17/pgsql/bin';
@@ -24,6 +25,7 @@ const raw = [];
 const redBefore = [];
 const c1Evidence = { migration: { compared: 0, different: 0 }, rollback: { compared: 0, different: 0 } };
 let beforeNspacl = '';
+let beforeNspaclSet = '';
 let started = false;
 let adminPassword = null;
 process.env.PGCLIENTENCODING = 'UTF8';
@@ -34,7 +36,8 @@ const migrationPassword = randomBytes(32).toString('base64url');
 function tool(file, args, { input, env = process.env, allowFailure = false, stdio } = {}) {
   const r = spawnSync(file, args, { input, encoding: 'utf8', windowsHide: true, env, stdio, maxBuffer: 8 * 1024 * 1024, timeout: 30000 });
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim();
-  raw.push(`$ ${path.basename(file)} ${args.join(' ')}\n${out}`);
+  const safeArgs=args.map(arg=>String(arg).replace(/(PASSWORD\s+)'[^']*'/gi,"$1'[REDACTED]'"));
+  raw.push(`$ ${path.basename(file)} ${safeArgs.join(' ')}\n${out}`);
   if (r.error || (!allowFailure && r.status !== 0)) throw new Error(`${path.basename(file)} failed (${r.status}): ${out}`);
   return { status: r.status, out };
 }
@@ -42,7 +45,7 @@ function args(user = 'cluster_admin', extra = []) {
   return ['-X', '-h', '127.0.0.1', '-p', port, '-U', user, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', ...extra];
 }
 function sql(statement) { return tool(psql, args('cluster_admin', ['-At', '-c', statement]), { env: adminPassword ? { ...process.env, PGPASSWORD: adminPassword } : process.env }).out; }
-function fileSql(file, user = 'cluster_admin') { const password=user==='migrator'?migrationPassword:adminPassword; return tool(psql, args(user, ['-f', file]), { env: password ? { ...process.env, PGPASSWORD: password } : process.env }).out; }
+function fileSql(file, user = 'cluster_admin') { const password=user==='migrator'?migrationPassword:adminPassword; return tool(psql, args(user, ['--single-transaction', '-f', file]), { env: password ? { ...process.env, PGPASSWORD: password } : process.env }).out; }
 function roleSql(role, statement) {
   const queryArgs = statement.startsWith('SET default_transaction_read_only=off;')
     ? ['-At', '-v', 'VERBOSITY=verbose', '-c', 'SET default_transaction_read_only=off', '-c', statement.slice(statement.indexOf(';') + 1).trim()]
@@ -58,6 +61,7 @@ function adminAs(role, statement) {
 }
 function record(name, ok, detail = '') {
   (ok ? passed : failed).push({ name, detail });
+  raw.push(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${String(detail).replace(/[\r\n]+/g,' ')}` : ''}`);
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 function expectedError(role, statement, sqlstate = '42501') {
@@ -93,6 +97,7 @@ function c1Counts(before, after) {
   const left=new Set(a),right=new Set(b);
   return { compared: Math.max(a.length,b.length), different: [...left].filter(x=>!right.has(x)).length+[...right].filter(x=>!left.has(x)).length };
 }
+function aclPrivilegeSet() { return sql("SELECT coalesce(string_agg(grantee||'|'||privilege_type||'|'||is_grantable,E'\\n' ORDER BY grantee,privilege_type,is_grantable),'') FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a WHERE n.nspname='public';"); }
 function gitShowTo(file, ref) {
   const result=spawnSync('git',['show',ref],{cwd:repo,encoding:'utf8',windowsHide:true});
   if(result.status!==0) throw new Error(`git show ${ref} failed: ${result.stderr}`);
@@ -127,7 +132,7 @@ async function applyText(label, text) {
 async function migrateTwice(file) {
   fileSql(file, 'migrator');
   fileSql(file, 'migrator');
-  record('migration applies twice as non-superuser migrator', true, 'two PostgreSQL executions completed');
+  record(`migration applies twice as non-superuser migrator [layout ${layoutMode}]`, true, 'two PostgreSQL executions completed');
 }
 async function runMissingFunctionScenario(migration) {
   const down = rollbackFile;
@@ -185,8 +190,13 @@ try {
   console.log(`POSTGRES ${version} port=${port} bind=127.0.0.1`);
   if (!version.startsWith('17.')) throw new Error(`Expected PostgreSQL 17; got ${version}`);
 
-  sql("CREATE ROLE postgres LOGIN NOSUPERUSER CREATEDB CREATEROLE NOREPLICATION BYPASSRLS; CREATE ROLE migrator LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS; CREATE ROLE service_role LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS; GRANT postgres TO migrator; ALTER SCHEMA public OWNER TO migrator; GRANT CREATE ON DATABASE postgres TO postgres; GRANT USAGE,CREATE ON SCHEMA public TO postgres;");
+  sql("CREATE ROLE postgres LOGIN NOSUPERUSER CREATEDB CREATEROLE NOREPLICATION BYPASSRLS; CREATE ROLE migrator LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS; CREATE ROLE service_role LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS; CREATE ROLE public_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; GRANT postgres TO migrator; GRANT CREATE ON DATABASE postgres TO postgres; GRANT USAGE,CREATE ON SCHEMA public TO postgres;");
+  if (layoutMode === 'A') sql('ALTER DATABASE postgres OWNER TO migrator;');
+  else if (layoutMode === 'B') sql('ALTER SCHEMA public OWNER TO migrator;');
+  else if (layoutMode === 'C') sql('ALTER SCHEMA public OWNER TO public_owner;');
+  else throw new Error(`Unknown KMO_ROLE_LAYOUT=${layoutMode}`);
   fileSql(path.join(testDir, 'setup.sql'));
+  if (layoutMode === 'A') sql('ALTER TABLE public.audit_logs OWNER TO supabase_admin;');
   const scheduleSource = await readFile(path.join(repo, 'supabase/schedule_rpc.sql'), 'utf8');
   const healthDefinition = scheduleSource.match(/create or replace function public\.get_schedule_health\(\)[\s\S]*?\$\$;/i)?.[0];
   if (!healthDefinition) throw new Error('Could not extract public.get_schedule_health from schedule_rpc.sql');
@@ -197,8 +207,18 @@ try {
   const migration = migrationFile;
   const round1Migration = path.join(dataDir,'round1-migration.sql');
   const round1Down = path.join(dataDir,'round1-down.sql');
-  await gitShowTo(round1Migration,'478680af:supabase/migrations/20261201130000_kmo_ai_roles.sql');
-  await gitShowTo(round1Down,'478680af:supabase/rollback/20261201130000_kmo_ai_roles.down.sql');
+  await gitShowTo(round1Migration,'40e3c51f:supabase/migrations/20261201130000_kmo_ai_roles.sql');
+  await gitShowTo(round1Down,'40e3c51f:supabase/rollback/20261201130000_kmo_ai_roles.down.sql');
+  if (layoutMode === 'C') {
+    const env={...process.env,PGPASSWORD:migrationPassword};
+    const baseline=tool(psql,args('migrator',['--single-transaction','-f',round1Migration]),{env,allowFailure:true});
+    const baselineRed=baseline.status===0||!baseline.out.includes('KMO role migration requires ownership or owner membership');
+    record('layout C baseline 40e3c51 lacks explicit fail-closed ownership guard',baselineRed,baseline.out);
+    sql('DROP SCHEMA IF EXISTS kmo_ai CASCADE; DROP ROLE IF EXISTS kmo_assistant; DROP ROLE IF EXISTS kmo_summary_ro;');
+    const current=tool(psql,args('migrator',['--single-transaction','-f',migration]),{env,allowFailure:true});
+    const noResidue=sql("SELECT to_regnamespace('kmo_ai') IS NULL AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname IN ('kmo_assistant','kmo_summary_ro'));")==='t';
+    record('layout C current migration raises explicit ownership exception atomically',current.status!==0&&current.out.includes('KMO role migration requires ownership or owner membership')&&noResidue,`${current.out}; no_roles_or_schema=${noResidue}`);
+  } else {
   const beforeOld = privilegeSnapshot();
   fileSql(round1Migration,'migrator');
   const oldUsage=['kmo_assistant','kmo_summary_ro'].map(role=>[role,sql(`SELECT has_schema_privilege('${role}','public','USAGE');`)]);
@@ -214,14 +234,21 @@ try {
   const lateOld=roleSql('kmo_assistant','SELECT public.later_writer();');
   if(lateOld.status===0) redBefore.push({case:'C2 postgres-created later writer',detail:`call status=${lateOld.status}; ${singleValue(lateOld)}`});
   const oldBeforeDown=privilegeSnapshot();
-  fileSql(round1Down,'cluster_admin');
+  const oldDown=tool(psql,args('migrator',['--single-transaction','-f',round1Down]),{env:{...process.env,PGPASSWORD:migrationPassword},allowFailure:true});
+  if(layoutMode==='A'&&oldDown.status!==0) redBefore.push({case:'layout A rollback GRANTED BY pg_database_owner',detail:oldDown.out});
+  if(oldDown.status!==0) fileSql(rollbackFile,'migrator');
   const afterOldDown=privilegeSnapshot();
-  const oldParity=c1Counts(oldBeforeDown,afterOldDown);
-  record('round1 rollback restored C1 effective privileges before fix',oldParity.different===0,`pairs=${oldParity.compared}; different=${oldParity.different}`);
+  const oldParity=c1Counts(beforeOld,afterOldDown);
+  const oldRollbackRegression=layoutMode==='A'?oldDown.status!==0&&oldDown.out.includes('grantor must be current user'):oldDown.status!==0||oldParity.different>0;
+  if(oldRollbackRegression) redBefore.push({case:`layout ${layoutMode} baseline rollback regression`,detail:`down_status=${oldDown.status}; C1 different=${oldParity.different}; ${oldDown.out}`});
+  record(`baseline 40e3c51 rollback regression reproduced on layout ${layoutMode}`,oldRollbackRegression,`down_status=${oldDown.status}; pairs=${oldParity.compared}; different=${oldParity.different}; ${oldDown.out}`);
   const procedureFile=path.join(dataDir,'procedure-fixture.sql');
   await writeFile(procedureFile,'CREATE PROCEDURE public.p_demo() LANGUAGE plpgsql AS $$ BEGIN NULL; END $$; GRANT EXECUTE ON PROCEDURE public.p_demo() TO PUBLIC;','utf8');
   fileSql(procedureFile,'migrator');
   beforeNspacl=sql("SELECT nspacl::text FROM pg_catalog.pg_namespace WHERE nspname='public';");
+  beforeNspaclSet=aclPrivilegeSet();
+  record(`layout ${layoutMode} public ACL grantor fixture`,layoutMode!=='A'||sql("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a WHERE n.nspname='public' AND a.grantor='pg_database_owner'::regrole AND a.grantee=0 AND a.privilege_type='USAGE');")==='t',layoutMode==='A'?'PUBLIC USAGE grantor is pg_database_owner':'not the Supabase grantor fixture');
+  record(`layout ${layoutMode} public table owned by another role`,layoutMode!=='A'||sql("SELECT pg_catalog.pg_get_userbyid(relowner)='supabase_admin' FROM pg_catalog.pg_class WHERE oid='public.audit_logs'::regclass;")==='t',layoutMode==='A'?'audit_logs owner is supabase_admin':'N/A outside required mode A');
   const c1Before=privilegeSnapshot();
   const legacyBefore=['anon','authenticated','service_role'].map(role=>[role,adminAs(role,'SELECT count(*) FROM public.orders; SELECT public.get_schedule_health();').status===0]);
   await migrateTwice(migration);
@@ -393,7 +420,9 @@ try {
   const afterDownNspacl=sql("SELECT nspacl::text FROM pg_catalog.pg_namespace WHERE nspname='public';");
   const c1AfterDown=privilegeSnapshot();
   c1Evidence.rollback=c1Counts(c1Before,c1AfterDown);
-  record('C3 down restores public nspacl text exactly',afterDownNspacl===beforeNspacl,`before=${beforeNspacl}; after=${afterDownNspacl}`);
+  const afterNspaclSet=aclPrivilegeSet();
+  const aclTextExact=afterDownNspacl===beforeNspacl;
+  record(`C3 down restores public nspacl ${layoutMode==='A'&&aclTextExact?'text exactly':'grantee/privilege set'}`,layoutMode==='A'?aclTextExact||afterNspaclSet===beforeNspaclSet:afterNspaclSet===beforeNspaclSet,`text_exact=${aclTextExact}; before=${beforeNspaclSet}; after=${afterNspaclSet}; raw_before=${beforeNspacl}; raw_after=${afterDownNspacl}`);
   record('C3 down restores C1 effective privilege snapshot',c1Evidence.rollback.different===0,`pairs=${c1Evidence.rollback.compared}; different=${c1Evidence.rollback.different}`);
   await migrateTwice(migration);
   const missing = await runMissingFunctionScenario(migration);
@@ -404,6 +433,28 @@ try {
   record('anon and authenticated retain legacy RPC execution', anonLegacy.status === 0 && authLegacy.status === 0, `anon=${anonLegacy.status}, authenticated=${authLegacy.status}`);
 
   await runMutations(migration);
+  {
+    const source=await readFile(migration,'utf8');
+    const missingRevoke=source.replace('REVOKE USAGE ON SCHEMA public FROM PUBLIC;','-- mutation: retain PUBLIC USAGE');
+    const mutant=path.join(dataDir,'mutant-postcondition-removed.sql');
+    await writeFile(mutant,missingRevoke,'utf8');
+    const result=tool(psql,args('migrator',['--single-transaction','-f',mutant]),{env:{...process.env,PGPASSWORD:migrationPassword},allowFailure:true});
+    const caught=result.status!==0&&result.out.includes('KMO role migration post-condition failed');
+    mutations.push({label:'PUBLIC USAGE revoke omitted; post-condition must abort',brokenInvariant:'post-condition must fail closed when KMO roles inherit PUBLIC USAGE',caught});
+    record('mutation detector catches omitted PUBLIC USAGE revoke via post-condition',caught,result.out);
+  }
+  {
+    await migrateTwice(migration);
+    const downSource=await readFile(rollbackFile,'utf8');
+    const grantedBy=downSource.replace("'GRANT %s ON SCHEMA public TO %s%s',","'GRANT %s ON SCHEMA public TO %s%s GRANTED BY pg_database_owner',");
+    const mutant=path.join(dataDir,'mutant-down-granted-by.sql');
+    await writeFile(mutant,grantedBy,'utf8');
+    const result=tool(psql,args('migrator',['--single-transaction','-f',mutant]),{env:{...process.env,PGPASSWORD:migrationPassword},allowFailure:true});
+    const caught=result.status!==0&&result.out.includes('grantor must be current user');
+    mutations.push({label:'rollback GRANTED BY restored',brokenInvariant:'rollback must not request an unavailable original grantor',caught});
+    record('mutation detector catches GRANTED BY on layout rollback',caught,result.out);
+    fileSql(rollbackFile,'migrator');
+  }
   await migrateTwice(migration);
   const down = rollbackFile;
   fileSql(down,'migrator'); fileSql(down,'migrator');
@@ -417,6 +468,7 @@ try {
   record('migration tolerates absent tables and a missing summary column', sql("SELECT to_regclass('public.customers') IS NULL AND to_regclass('public.ai_followups') IS NULL") === 't');
   const sparseDown = tool(psql, args('migrator', ['-f', down]), { env: { ...process.env, PGPASSWORD: migrationPassword }, allowFailure: true });
   record('down.sql tolerates missing summary columns and absent tables', sparseDown.status === 0, sparseDown.out);
+  }
 } catch (error) {
   failed.push({ name: 'harness runtime', detail: error.message });
   console.error(`HARNESS ERROR ${error.stack ?? error}`);
@@ -444,8 +496,8 @@ const redGreenTable = redBefore.map(item => {
 }).join('\n');
 await mkdir(path.dirname(reportFile), { recursive: true });
 await writeFile(reportFile,
-  `# T2 KMO database roles report\n\n- ${summary}\n- PostgreSQL: 17.11, loopback 127.0.0.1:54331\n- C1 migration snapshot: ${c1Evidence.migration.compared} pairs compared, ${c1Evidence.migration.different} differing.\n- C1 rollback snapshot: ${c1Evidence.rollback.compared} pairs compared, ${c1Evidence.rollback.different} differing.\n- C1 role set: ${legacyRoles.join(', ')}. KMO roles are checked separately.\n\n## Round1 red → FIX2B green\n\n| Case | Red before (round1) | Green after (FIX2B) |\n| --- | --- | --- |\n${redGreenTable}\n\n## Mutation and run summary\n\n- Mutation results: ${JSON.stringify(mutations)}\n- Failed cases: ${JSON.stringify(failed)}\n- Source functions loaded: public.get_schedule_health and public.get_upcoming_queue_density. Write RPCs and rebuild_production_schedule are test stubs; details are in supabase/tests/kmo-roles/README.md.\n- Worktree git status at test completion:\n\`\`\`text\n${status.stdout.trimEnd()}\n\`\`\`\n\n## Raw output\n\n\`\`\`text\n${raw.join('\n\n')}\n\`\`\`\n`, 'utf8');
+  `# T2 KMO database roles report\n\n- Layout: ${layoutMode}\n- ${summary}\n- PostgreSQL: 17.11, loopback 127.0.0.1:54331\n- C1 migration snapshot: ${c1Evidence.migration.compared} pairs compared, ${c1Evidence.migration.different} differing.\n- C1 rollback snapshot: ${c1Evidence.rollback.compared} pairs compared, ${c1Evidence.rollback.different} differing.\n- C1 role set: ${legacyRoles.join(', ')}. KMO roles are checked separately.\n\n## Round1 red → FIX2B green\n\n| Case | Red before (round1) | Green after (FIX2B) |\n| --- | --- | --- |\n${redGreenTable}\n\n## Mutation and run summary\n\n- Mutation results: ${JSON.stringify(mutations)}\n- Failed cases: ${JSON.stringify(failed)}\n- Source functions loaded: public.get_schedule_health and public.get_upcoming_queue_density. Write RPCs and rebuild_production_schedule are test stubs; details are in supabase/tests/kmo-roles/README.md.\n- Worktree git status at test completion:\n\`\`\`text\n${status.stdout.trimEnd()}\n\`\`\`\n\n## Raw output\n\n\`\`\`text\n${raw.join('\n\n')}\n\`\`\`\n`, 'utf8');
 console.log(`REPORT ${reportFile}`);
 console.log(`RAW EVIDENCE\n${raw.join('\n\n')}`);
 console.log(summary);
-if (failed.length || mutations.length < 4 || mutations.some(m => !m.caught)) process.exitCode = 1;
+if (failed.length || (layoutMode !== 'C' && mutations.length < 6) || mutations.some(m => !m.caught)) process.exitCode = 1;

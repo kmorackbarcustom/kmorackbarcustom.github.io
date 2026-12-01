@@ -1,5 +1,15 @@
 -- KMO least-privilege roles. The schema boundary blocks every current and future
 -- object in public without changing any function/table ACL there.
+DO $public_owner_precheck$
+DECLARE owner_oid oid;
+BEGIN
+  SELECT nspowner INTO owner_oid FROM pg_catalog.pg_namespace WHERE nspname='public';
+  IF owner_oid IS NULL OR (owner_oid <> (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=session_user)
+      AND NOT pg_catalog.pg_has_role(session_user,owner_oid,'MEMBER')) THEN
+    RAISE EXCEPTION 'KMO role migration requires ownership or owner membership for schema public (current_user=%, owner=%)',
+      current_user,coalesce(owner_oid::regrole::text,'missing');
+  END IF;
+END $public_owner_precheck$;
 DO $roles$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_summary_ro') THEN
@@ -93,8 +103,6 @@ BEGIN
     EXECUTE format('ALTER VIEW kmo_ai.%I OWNER TO postgres',t);
   END LOOP;
 END $views$;
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM kmo_summary_ro,kmo_assistant;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM kmo_summary_ro,kmo_assistant;
 DO $view_grants$
 DECLARE t text;
 BEGIN
@@ -174,3 +182,26 @@ GRANT EXECUTE ON FUNCTION kmo_ai.create_shopee_order(jsonb,text),kmo_ai.create_c
 COMMENT ON SCHEMA kmo_ai IS 'T3 queue wrappers must revoke PUBLIC EXECUTE in their own DDL and grant only intended wrappers to kmo_assistant; call kmo_ai.write_audit for writes.';
 ALTER ROLE kmo_summary_ro SET search_path='kmo_ai, pg_catalog';
 ALTER ROLE kmo_assistant SET search_path='kmo_ai, pg_catalog';
+
+DO $postcondition$
+DECLARE bad text[] := ARRAY[]::text[]; r record; role_name text;
+BEGIN
+  FOREACH role_name IN ARRAY ARRAY['kmo_assistant','kmo_summary_ro'] LOOP
+    IF has_schema_privilege(role_name,'public','USAGE') THEN bad:=array_append(bad,role_name||' has public.USAGE'); END IF;
+    IF has_schema_privilege(role_name,'public','CREATE') THEN bad:=array_append(bad,role_name||' has public.CREATE'); END IF;
+    IF has_schema_privilege(role_name,'kmo_ai','CREATE') THEN bad:=array_append(bad,role_name||' has kmo_ai.CREATE'); END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a
+             WHERE n.nspname='public' AND a.grantee=0 AND a.privilege_type='USAGE') THEN
+    bad:=array_append(bad,'PUBLIC retains USAGE on public');
+  END IF;
+  IF has_function_privilege('kmo_assistant','kmo_ai.write_audit(text,text,text,jsonb,jsonb,text,jsonb)','EXECUTE') THEN
+    bad:=array_append(bad,'kmo_assistant has EXECUTE kmo_ai.write_audit');
+  END IF;
+  FOR r IN SELECT g.role_name AS snap_role FROM kmo_ai.public_usage_grants g LOOP
+    IF NOT has_schema_privilege(r.snap_role,'public','USAGE') THEN
+      bad:=array_append(bad,r.snap_role||' lost snapshotted public.USAGE');
+    END IF;
+  END LOOP;
+  IF cardinality(bad)>0 THEN RAISE EXCEPTION 'KMO role migration post-condition failed: %',array_to_string(bad,'; '); END IF;
+END $postcondition$;

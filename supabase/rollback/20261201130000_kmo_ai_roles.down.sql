@@ -10,13 +10,13 @@ BEGIN
 END $owned_roles$;
 
 DO $restore_public$
-DECLARE r record; a record; grantee_name text; grantor_name text;
+DECLARE r record; a record; grantee_name text;
 BEGIN
   IF to_regnamespace('kmo_ai') IS NOT NULL AND to_regclass('kmo_ai.public_acl_snapshot') IS NOT NULL THEN
     FOR r IN SELECT rolname FROM pg_catalog.pg_roles
       WHERE rolname <> (SELECT owner_name FROM kmo_ai.public_acl_snapshot WHERE snapshot_id=true)
     LOOP
-      EXECUTE format('REVOKE ALL ON SCHEMA public FROM %I',r.rolname);
+      EXECUTE format('REVOKE USAGE ON SCHEMA public FROM %I',r.rolname);
     END LOOP;
     REVOKE ALL ON SCHEMA public FROM PUBLIC;
     FOR a IN
@@ -28,11 +28,10 @@ BEGIN
       ORDER BY x.ord,e.privilege_type
     LOOP
       grantee_name:=CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE (SELECT rolname FROM pg_catalog.pg_roles WHERE oid=a.grantee) END;
-      grantor_name:=(SELECT rolname FROM pg_catalog.pg_roles WHERE oid=a.grantor);
-      IF grantee_name IS NOT NULL AND grantor_name IS NOT NULL THEN
-        EXECUTE format('GRANT %s ON SCHEMA public TO %s%s GRANTED BY %I',a.privilege_type,
+      IF grantee_name IS NOT NULL THEN
+        EXECUTE format('GRANT %s ON SCHEMA public TO %s%s',a.privilege_type,
           CASE WHEN grantee_name='PUBLIC' THEN 'PUBLIC' ELSE quote_ident(grantee_name) END,
-          CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END,grantor_name);
+          CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END);
       END IF;
     END LOOP;
   END IF;
