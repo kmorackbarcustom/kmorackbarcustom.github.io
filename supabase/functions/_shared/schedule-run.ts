@@ -16,3 +16,15 @@ export async function claimDailyScheduleRun(
   if (error) throw error;
   return data === true;
 }
+
+export async function releaseDailyScheduleRun(
+  client: ScheduleRpcClient,
+  functionName: string,
+  today = dateOnlyInBangkok(),
+): Promise<void> {
+  const { error } = await client.rpc("release_kmo_schedule_run", {
+    p_function_name: functionName,
+    p_run_date: today,
+  });
+  if (error) throw error;
+}

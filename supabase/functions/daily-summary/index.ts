@@ -4,7 +4,7 @@ import { createServiceClient, getSettings, jsonResponse } from "../_shared/datab
 import { escapeHtml, formatDateThai, formatItems, mechanicMention } from "../_shared/formatters.ts";
 import { shouldRunAtBangkokHour } from "../_shared/schedule.ts";
 import { sendTelegramMessage } from "../_shared/telegram.ts";
-import { claimDailyScheduleRun } from "../_shared/schedule-run.ts";
+import { claimDailyScheduleRun, releaseDailyScheduleRun } from "../_shared/schedule-run.ts";
 
 type BookingSummaryRow = {
   job_id: string;
@@ -54,6 +54,8 @@ function heading(title: string, username: string): string {
 
 serve(async (req) => {
   const functionName = "daily-summary";
+  let claimedDate: string | null = null;
+  let claimClient: ReturnType<typeof createServiceClient> | null = null;
   console.log(`[${functionName}] Starting...`);
 
   try {
@@ -61,16 +63,17 @@ serve(async (req) => {
     if (scheduleGuard) return scheduleGuard;
 
     const supabase = createServiceClient();
+    claimClient = supabase;
     const settings = await getSettings(supabase);
     const chatId = settings.telegram_group_chat_id;
     if (!chatId) {
       return jsonResponse({ error: "telegram_group_chat_id is not configured" }, 400);
     }
-    if (!await claimDailyScheduleRun(supabase, functionName)) {
+    const today = dateOnlyInBangkok();
+    if (!await claimDailyScheduleRun(supabase, functionName, today)) {
       return jsonResponse({ skipped: true, reason: "already_ran_today" });
     }
-
-    const today = dateOnlyInBangkok();
+    claimedDate = today;
     const { data: bookingsRaw, error: bookingsError } = await supabase
       .from("bookings")
       .select("job_id,customer_name,brand,model,product,appointment_date,production_status,assigned_mechanic_username,updated_at")
@@ -151,8 +154,13 @@ serve(async (req) => {
     ].join("\n");
 
     const result = await sendTelegramMessage(chatId, message);
+    if (!result?.ok) throw new Error("Telegram send failed");
     return jsonResponse({ sent: Boolean(result?.ok), overdue: overdueBookings.length + overdueOrders.length });
   } catch (error) {
+    if (claimedDate && claimClient) {
+      try { await releaseDailyScheduleRun(claimClient, functionName, claimedDate); }
+      catch (releaseError) { console.error(`[${functionName}] Failed to release schedule claim`, releaseError); }
+    }
     console.error(`[${functionName}] Error:`, error);
     const message = error instanceof Error ? error.message : String(error);
     return jsonResponse({ error: message }, 500);
