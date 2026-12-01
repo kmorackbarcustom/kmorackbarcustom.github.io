@@ -84,6 +84,7 @@ function parseVerifier(raw: unknown): StaffPasscodeVerifier {
 }
 
 async function loadStaffPasscodeVerifier(): Promise<StaffPasscodeVerifier> {
+  // Read the current hash each time so verifier changes revoke v2 sessions immediately.
   const supabase = createServiceClient();
   const { data, error } = await supabase
     .from("system_settings")
@@ -91,9 +92,7 @@ async function loadStaffPasscodeVerifier(): Promise<StaffPasscodeVerifier> {
     .eq("key", VERIFIER_SETTING_KEY)
     .maybeSingle();
 
-  if (error) {
-    throw new Error(`Failed to load staff passcode verifier: ${error.message}`);
-  }
+  if (error) throw new Error(`Failed to load staff passcode verifier: ${error.message}`);
   return parseVerifier(data?.value);
 }
 
@@ -180,10 +179,7 @@ export async function handleInternalProxy(
       ...overrides,
     };
     const url = new URL(req.url);
-    const path = url.pathname.replace(
-      /^\/(functions\/v1\/)?internal-proxy\//,
-      "",
-    );
+    const path = url.pathname.replace(/^\/(functions\/v1\/)?internal-proxy\//, "");
     const verifier = await deps.verifier();
     const suppliedSession = req.headers.get("x-staff-session");
     const suppliedKey = req.headers.get("x-staff-key");
@@ -232,13 +228,8 @@ export async function handleInternalProxy(
 
     if (!isPathAllowed(path, req.method)) {
       return new Response(
-        JSON.stringify({
-          error: `Forbidden: Path '${path}' is not allowed by policy`,
-        }),
-        {
-          status: 403,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
+        JSON.stringify({ error: `Forbidden: Path '${path}' is not allowed by policy` }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 
@@ -283,10 +274,7 @@ export async function handleInternalProxy(
     console.error("[internal-proxy] failure:", error);
     return new Response(
       JSON.stringify({ error: "Internal proxy unavailable" }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      },
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   }
 }
