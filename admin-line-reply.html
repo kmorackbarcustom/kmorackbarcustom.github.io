@@ -270,6 +270,7 @@
       .chat-bubble { max-width: 94%; }
     }
   </style>
+  <script src="staff-auth.js"></script>
 </head>
 <body>
   <main>
@@ -338,6 +339,7 @@
     const SUPA_URL = 'https://xfhpwxjywqgqefbncumm.supabase.co';
     const FUNCTION_URL = `${SUPA_URL}/functions/v1/staff-reply`;
     const SUPA_KEY = 'sb_publishable_8sBSio03fAXOoBK3inSnSQ_gTXsEVGT';
+    StaffAuth.configure({ baseUrl: `${SUPA_URL}/functions/v1/internal-proxy`, anonKey: SUPA_KEY });
 
     const passcodeInput = document.getElementById('staffPasscode');
     const searchQuery = document.getElementById('searchQuery');
@@ -364,7 +366,6 @@
     const pageStatus = document.getElementById('pageStatus');
 
     const ROLE_LABEL = { customer: 'ลูกค้า', ai: 'ระบบตอบอัตโนมัติ', staff: 'ทีมงาน' };
-    const STAFF_SESSION_KEY = 'kmo-admin-inbox-session';
     let selectedCustomer = null;
     let historyMessages = [];
     let historyOffset = 0;
@@ -561,7 +562,7 @@
       customerListSeq++;
       historySeq++;
       passcodeInput.value = '';
-      try { sessionStorage.removeItem(STAFF_SESSION_KEY); } catch { /* Storage may be disabled. */ }
+      StaffAuth.logout();
       imageObjectUrls.forEach((url) => URL.revokeObjectURL(url));
       imageObjectUrls.clear();
       selectedCustomer = null;
@@ -593,60 +594,25 @@
     });
 
     function getStoredStaffSession() {
-      try { return sessionStorage.getItem(STAFF_SESSION_KEY) || ''; } catch { return ''; }
-    }
-
-    function encodeStaffPasscodeHeader(passcode) {
-      const bytes = new TextEncoder().encode(passcode);
-      let binary = '';
-      for (const byte of bytes) binary += String.fromCharCode(byte);
-      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return StaffAuth.getSession();
     }
 
     function requireStaffKey(statusEl) {
-      const staffKey = passcodeInput.value.trim() || getStoredStaffSession();
-      if (!staffKey) {
-        setStatus(statusEl, 'กรุณากรอกรหัสเข้าใช้งานก่อน', 'error');
-        passcodeInput.focus();
-        return null;
-      }
-      return staffKey;
+      return true;
     }
 
     async function callFunction(action, payload, staffKey, asBlob = false, signal) {
-      const requestGeneration = authGeneration;
-      const storedSession = getStoredStaffSession();
-      const usingSession = Boolean(storedSession && storedSession === staffKey);
-      const res = await fetch(`${FUNCTION_URL}/${action}`, {
+      const res = await StaffAuth.sessionFetch(`${FUNCTION_URL}/${action}`, {
         method: 'POST',
         signal,
         headers: {
           'apikey': SUPA_KEY,
           'Authorization': `Bearer ${SUPA_KEY}`,
           'Content-Type': 'application/json',
-          ...(usingSession
-            ? { 'x-staff-session': staffKey }
-            : { 'x-staff-key-b64': encodeStaffPasscodeHeader(staffKey) }),
         },
         body: JSON.stringify(payload),
-      });
-      const sessionToken = res.headers.get('x-staff-session');
-      if (sessionToken && requestGeneration === authGeneration) {
-        try {
-          sessionStorage.setItem(STAFF_SESSION_KEY, sessionToken);
-          passcodeInput.value = '';
-        } catch { /* Keep the entered passcode when session storage is unavailable. */ }
-      }
+      }, passcodeInput);
       if (res.status === 401) {
-        if (usingSession) {
-          if (requestGeneration === authGeneration) {
-            try { sessionStorage.removeItem(STAFF_SESSION_KEY); } catch { /* Storage may be disabled. */ }
-          }
-          const error = new Error('สิทธิ์เข้าใช้งานหมดอายุ กรุณากรอกรหัสอีกครั้ง');
-          error.code = 'staff_session_expired';
-          throw error;
-        }
-        try { sessionStorage.removeItem(STAFF_SESSION_KEY); } catch { /* Storage may be disabled. */ }
         passcodeInput.value = '';
         throw new Error('รหัสเข้าใช้งานไม่ถูกต้อง');
       }
@@ -1055,7 +1021,7 @@
     }
 
     try {
-      if (sessionStorage.getItem(STAFF_SESSION_KEY)) void loadCustomers(0);
+      if (StaffAuth.getSession()) void loadCustomers(0);
     } catch { /* Storage may be disabled; the passcode field remains available. */ }
   </script>
 </body>

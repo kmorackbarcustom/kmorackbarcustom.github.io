@@ -218,6 +218,7 @@
       table { display: block; overflow-x: auto; white-space: nowrap; }
     }
   </style>
+  <script src="staff-auth.js"></script>
 </head>
 <body>
   <main>
@@ -228,7 +229,7 @@
       <div class="toolbar">
         <div>
           <h2>Staff passcode</h2>
-          <p class="muted">ใช้ header <code>x-staff-key</code> เพื่อยิงผ่าน internal-proxy.</p>
+          <p class="muted">ใช้ staff session ที่ออกโดย internal-proxy เพื่อยืนยันการใช้งาน</p>
         </div>
         <button type="button" id="clearPasscodeBtn">ล้าง passcode</button>
       </div>
@@ -315,8 +316,8 @@
   <script>
     const SUPA_URL = 'https://xfhpwxjywqgqefbncumm.supabase.co';
     const SUPA_KEY = 'sb_publishable_8sBSio03fAXOoBK3inSnSQ_gTXsEVGT';
+    StaffAuth.configure({ baseUrl: `${SUPA_URL}/functions/v1/internal-proxy`, anonKey: SUPA_KEY });
     const PRODUCTS_PROXY_URL = `${SUPA_URL}/functions/v1/internal-proxy/products`;
-    const PASSCODE_KEY = 'kmo_products_staff_key';
 
     const form = document.getElementById('productForm');
     const passcodeInput = document.getElementById('staffPasscode');
@@ -333,12 +334,8 @@
     let editingProductId = null;
     let recentProductId = null;
 
-    passcodeInput.value = sessionStorage.getItem(PASSCODE_KEY) || localStorage.getItem(PASSCODE_KEY) || '';
-
     document.getElementById('clearPasscodeBtn').addEventListener('click', () => {
-      sessionStorage.removeItem(PASSCODE_KEY);
-      localStorage.removeItem(PASSCODE_KEY);
-      passcodeInput.value = '';
+      StaffAuth.logout();
       setStatus(formStatus, 'ล้าง passcode แล้ว', 'success');
     });
 
@@ -346,19 +343,10 @@
     cancelEditBtn.addEventListener('click', resetFormMode);
     imageFileInput.addEventListener('change', handleImageFileSelect);
 
-    passcodeInput.addEventListener('change', () => {
-      const value = passcodeInput.value.trim();
-      if (value) {
-        sessionStorage.setItem(PASSCODE_KEY, value);
-        localStorage.setItem(PASSCODE_KEY, value);
-      }
-    });
-
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const staffKey = passcodeInput.value.trim();
-      if (!staffKey) {
-        setStatus(formStatus, `กรุณากรอก staff passcode ก่อน${editingProductId ? 'บันทึกการแก้ไข' : 'เพิ่มสินค้า'}`, 'error');
+      try { await StaffAuth.ensureSession(passcodeInput); } catch (error) {
+        setStatus(formStatus, error.message, 'error');
         passcodeInput.focus();
         return;
       }
@@ -378,30 +366,21 @@
       setStatus(formStatus, isEditing ? 'กำลังบันทึกการแก้ไข...' : 'กำลังเพิ่มสินค้า...', '');
 
       try {
-        const res = await fetch(requestUrl, {
+        const res = await StaffAuth.sessionFetch(requestUrl, {
           method: isEditing ? 'PATCH' : 'POST',
           headers: {
             'apikey': SUPA_KEY,
             'Authorization': `Bearer ${SUPA_KEY}`,
             'Content-Type': 'application/json',
             'Prefer': 'return=representation',
-            'x-staff-key': staffKey,
           },
           body: JSON.stringify(payload),
         });
-
-        if (res.status === 401) {
-          sessionStorage.removeItem(PASSCODE_KEY);
-          localStorage.removeItem(PASSCODE_KEY);
-          throw new Error('รหัสพนักงานไม่ถูกต้อง');
-        }
 
         if (!res.ok) {
           throw new Error(await res.text());
         }
 
-        sessionStorage.setItem(PASSCODE_KEY, staffKey);
-        localStorage.setItem(PASSCODE_KEY, staffKey);
         const savedId = editingProductId || payload.id;
         resetFormMode({ keepStatus: true });
         recentProductId = savedId;
@@ -425,9 +404,8 @@
       const file = imageFileInput.files[0];
       if (!file) return;
 
-      const staffKey = passcodeInput.value.trim();
-      if (!staffKey) {
-        setStatus(imageUploadStatus, 'กรุณากรอก staff passcode ก่อนอัปโหลดรูป', 'error');
+      try { await StaffAuth.ensureSession(passcodeInput); } catch (error) {
+        setStatus(imageUploadStatus, error.message, 'error');
         imageFileInput.value = '';
         return;
       }
@@ -445,22 +423,16 @@
 
       setStatus(imageUploadStatus, 'กำลังอัปโหลดรูป...', '');
       try {
-        const res = await fetch(uploadUrl, {
+        const res = await StaffAuth.sessionFetch(uploadUrl, {
           method: 'PUT',
           headers: {
             'apikey': SUPA_KEY,
             'Authorization': `Bearer ${SUPA_KEY}`,
             'Content-Type': file.type,
-            'x-staff-key': staffKey,
           },
           body: file,
         });
 
-        if (res.status === 401) {
-          sessionStorage.removeItem(PASSCODE_KEY);
-          localStorage.removeItem(PASSCODE_KEY);
-          throw new Error('รหัสพนักงานไม่ถูกต้อง');
-        }
         if (!res.ok) throw new Error(await res.text());
 
         const publicUrl = `${SUPA_URL}/storage/v1/object/public/product-images/${objectPath}`;
@@ -650,9 +622,8 @@
     }
 
     async function deleteProduct(productId, productName) {
-      const staffKey = passcodeInput.value.trim();
-      if (!staffKey) {
-        setStatus(formStatus, 'กรุณากรอก staff passcode ก่อนลบสินค้า', 'error');
+      try { await StaffAuth.ensureSession(passcodeInput); } catch (error) {
+        setStatus(formStatus, error.message, 'error');
         passcodeInput.focus();
         return;
       }
@@ -663,28 +634,20 @@
 
       setStatus(formStatus, `กำลังลบสินค้า: ${productId}`, '');
       try {
-        const res = await fetch(`${PRODUCTS_PROXY_URL}?id=eq.${encodeURIComponent(productId)}`, {
+        const res = await StaffAuth.sessionFetch(`${PRODUCTS_PROXY_URL}?id=eq.${encodeURIComponent(productId)}`, {
           method: 'DELETE',
           headers: {
             'apikey': SUPA_KEY,
             'Authorization': `Bearer ${SUPA_KEY}`,
             'Prefer': 'return=representation',
-            'x-staff-key': staffKey,
           },
         });
 
-        if (res.status === 401) {
-          sessionStorage.removeItem(PASSCODE_KEY);
-          localStorage.removeItem(PASSCODE_KEY);
-          throw new Error('รหัสพนักงานไม่ถูกต้อง');
-        }
 
         if (!res.ok) {
           throw new Error(await res.text());
         }
 
-        sessionStorage.setItem(PASSCODE_KEY, staffKey);
-        localStorage.setItem(PASSCODE_KEY, staffKey);
         if (editingProductId === productId) resetFormMode({ keepStatus: true });
         if (recentProductId === productId) recentProductId = null;
         setStatus(formStatus, `ลบสินค้าแล้ว: ${productId}`, 'success');

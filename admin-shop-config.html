@@ -170,6 +170,7 @@
       table { display: block; overflow-x: auto; white-space: nowrap; }
     }
   </style>
+  <script src="staff-auth.js"></script>
 </head>
 <body>
   <main>
@@ -180,7 +181,7 @@
       <div class="toolbar">
         <div>
           <h2>Staff passcode</h2>
-          <p class="muted">ใช้ header <code>x-staff-key</code> เพื่อยิงผ่าน internal-proxy</p>
+          <p class="muted">ใช้ staff session ที่ออกโดย internal-proxy เพื่อยืนยันการใช้งาน</p>
         </div>
         <button type="button" id="clearPasscodeBtn">ล้าง passcode</button>
       </div>
@@ -276,7 +277,7 @@
     const SUPA_URL = 'https://xfhpwxjywqgqefbncumm.supabase.co';
     const SUPA_KEY = 'sb_publishable_8sBSio03fAXOoBK3inSnSQ_gTXsEVGT';
     const PROXY_URL = `${SUPA_URL}/functions/v1/internal-proxy`;
-    const PASSCODE_KEY = 'kmo_shop_config_staff_key';
+    StaffAuth.configure({ baseUrl: PROXY_URL, anonKey: SUPA_KEY });
     const SHOP_INFO_KEYS = ['shop_name', 'shop_description', 'shop_address', 'shop_contact', 'shop_hours', 'session_ttl_hours'];
 
     const passcodeInput = document.getElementById('staffPasscode');
@@ -293,49 +294,25 @@
     const faqList = document.getElementById('faqList');
     let editingFaqId = null;
 
-    passcodeInput.value = sessionStorage.getItem(PASSCODE_KEY) || localStorage.getItem(PASSCODE_KEY) || '';
-
     document.getElementById('clearPasscodeBtn').addEventListener('click', () => {
-      sessionStorage.removeItem(PASSCODE_KEY);
-      localStorage.removeItem(PASSCODE_KEY);
-      passcodeInput.value = '';
+      StaffAuth.logout();
       setStatus(shopInfoStatus, 'ล้าง passcode แล้ว', 'success');
     });
 
-    passcodeInput.addEventListener('change', () => {
-      const value = passcodeInput.value.trim();
-      if (value) {
-        sessionStorage.setItem(PASSCODE_KEY, value);
-        localStorage.setItem(PASSCODE_KEY, value);
-      }
-    });
-
     function requireStaffKey(statusEl) {
-      const staffKey = passcodeInput.value.trim();
-      if (!staffKey) {
-        setStatus(statusEl, 'กรุณากรอก staff passcode ก่อน', 'error');
-        passcodeInput.focus();
-        return null;
-      }
-      return staffKey;
+      return true;
     }
 
     async function proxyFetch(path, options, staffKey) {
-      const res = await fetch(`${PROXY_URL}/${path}`, {
+      const res = await StaffAuth.staffFetch(path, {
         ...options,
         headers: {
           'apikey': SUPA_KEY,
           'Authorization': `Bearer ${SUPA_KEY}`,
           'Content-Type': 'application/json',
-          'x-staff-key': staffKey,
           ...(options.headers || {}),
         },
-      });
-      if (res.status === 401) {
-        sessionStorage.removeItem(PASSCODE_KEY);
-        localStorage.removeItem(PASSCODE_KEY);
-        throw new Error('รหัสพนักงานไม่ถูกต้อง');
-      }
+      }, passcodeInput);
       if (!res.ok) throw new Error(await res.text());
       const text = await res.text();
       return text ? JSON.parse(text) : null;
@@ -345,9 +322,9 @@
       setStatus(shopInfoStatus, 'กำลังโหลด...', '');
       try {
         const keys = SHOP_INFO_KEYS.join(',');
-        const res = await fetch(`${PROXY_URL}/system_settings?select=key,value&key=in.(${keys})`, {
-          headers: { 'apikey': SUPA_KEY, 'Authorization': `Bearer ${SUPA_KEY}`, 'x-staff-key': passcodeInput.value.trim() || 'x' },
-        });
+        const res = await StaffAuth.staffFetch(`system_settings?select=key,value&key=in.(${keys})`, {
+          headers: { 'apikey': SUPA_KEY, 'Authorization': `Bearer ${SUPA_KEY}` },
+        }, passcodeInput);
         if (!res.ok) throw new Error(await res.text());
         const rows = await res.json();
         for (const row of rows) {
@@ -356,9 +333,9 @@
         }
         setStatus(shopInfoStatus, 'โหลดข้อมูลร้านแล้ว', 'success');
 
-        const personaRes = await fetch(`${PROXY_URL}/system_settings?select=key,value&key=eq.ai_persona_prompt`, {
-          headers: { 'apikey': SUPA_KEY, 'Authorization': `Bearer ${SUPA_KEY}`, 'x-staff-key': passcodeInput.value.trim() || 'x' },
-        });
+        const personaRes = await StaffAuth.staffFetch('system_settings?select=key,value&key=eq.ai_persona_prompt', {
+          headers: { 'apikey': SUPA_KEY, 'Authorization': `Bearer ${SUPA_KEY}` },
+        }, passcodeInput);
         if (personaRes.ok) {
           const personaRows = await personaRes.json();
           document.getElementById('ai_persona_prompt').value = personaRows[0]?.value || '';
@@ -452,9 +429,9 @@
     async function loadFaqs() {
       setStatus(faqListStatus, 'กำลังโหลด...', '');
       try {
-        const res = await fetch(`${PROXY_URL}/shop_faqs?select=*&order=sort_order.asc`, {
-          headers: { 'apikey': SUPA_KEY, 'Authorization': `Bearer ${SUPA_KEY}`, 'x-staff-key': passcodeInput.value.trim() || 'x' },
-        });
+        const res = await StaffAuth.staffFetch('shop_faqs?select=*&order=sort_order.asc', {
+          headers: { 'apikey': SUPA_KEY, 'Authorization': `Bearer ${SUPA_KEY}` },
+        }, passcodeInput);
         if (!res.ok) throw new Error(await res.text());
         const faqs = await res.json();
         renderFaqList(faqs);
