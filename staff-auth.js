@@ -15,6 +15,7 @@
     "kmo_vehicle_staff_key",
   ];
   let config = { baseUrl: "", anonKey: "" };
+  let pendingSession = null;
 
   function storage(name) {
     try {
@@ -106,13 +107,20 @@
   }
 
   async function ensureSession(input, force = false) {
+    if (pendingSession) return pendingSession;
     if (!force) {
       const current = getSession();
       if (current) return current;
     }
     const passcode = askForPasscode(input);
     if (!passcode) throw new Error("ต้องกรอกรหัสเข้าใช้งาน");
-    return issueSession(passcode, input);
+    const request = issueSession(passcode, input);
+    pendingSession = request;
+    try {
+      return await request;
+    } finally {
+      if (pendingSession === request) pendingSession = null;
+    }
   }
 
   async function requestWithSession(url, options = {}, input, canRetry = true) {

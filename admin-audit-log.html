@@ -162,8 +162,8 @@
   <script>
     const SUPA_URL = 'https://xfhpwxjywqgqefbncumm.supabase.co';
     const FUNCTION_URL = `${SUPA_URL}/functions/v1/staff-reply`;
-    StaffAuth.configure({ baseUrl: `${SUPA_URL}/functions/v1/internal-proxy`, anonKey: SUPA_KEY });
     const SUPA_KEY = 'sb_publishable_8sBSio03fAXOoBK3inSnSQ_gTXsEVGT';
+    StaffAuth.configure({ baseUrl: `${SUPA_URL}/functions/v1/internal-proxy`, anonKey: SUPA_KEY });
 
     const ACTION_LABELS = {
       'customer.reply_sent': 'ส่งข้อความ',
@@ -215,7 +215,7 @@
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({}),
-        });
+        }, document.getElementById('staffPasscode'));
         if (res.status === 429) {
           // The server blocks this IP for 15 minutes after repeated bad passcodes; drop the
           // cached key so staff cannot keep hammering the same rejected passcode.

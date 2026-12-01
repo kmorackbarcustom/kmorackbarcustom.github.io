@@ -379,7 +379,6 @@
     let inboxRefreshBusy = false;
     let activeCustomerLoads = 0;
     let activeHistoryLoads = 0;
-    let authGeneration = 0;
     let lastCustomerResultsKey = null;
 
     function mergeLoadedHistory(messages) {
@@ -558,7 +557,6 @@
     olderMessagesBtn.addEventListener('click', () => loadHistory(historyOffset));
 
     document.getElementById('clearPasscodeBtn').addEventListener('click', () => {
-      authGeneration++;
       customerListSeq++;
       historySeq++;
       passcodeInput.value = '';
@@ -598,7 +596,10 @@
     }
 
     function requireStaffKey(statusEl) {
-      return true;
+      if (getStoredStaffSession() || passcodeInput.value.trim()) return true;
+      setStatus(statusEl, 'กรอกรหัสเข้าใช้งานก่อน', 'error');
+      passcodeInput.focus();
+      return false;
     }
 
     async function callFunction(action, payload, staffKey, asBlob = false, signal) {
