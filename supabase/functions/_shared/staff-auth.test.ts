@@ -166,6 +166,30 @@ Deno.test("staff v2 session is verifier-bound, bounded, tamper-resistant, and re
     ),
     false,
   );
+  const maxLifetimeToken = await issueStaffSessionTokenV2(
+    serviceSecret,
+    verifierHash,
+    now,
+    STAFF_SESSION_V2_MAX_TTL_MS,
+  );
+  assertEquals(
+    await staffSessionV2TokenMatches(
+      maxLifetimeToken,
+      serviceSecret,
+      verifierHash,
+      now,
+    ),
+    true,
+  );
+  assertEquals(
+    await staffSessionV2TokenMatches(
+      maxLifetimeToken,
+      serviceSecret,
+      verifierHash,
+      now - 1,
+    ),
+    false,
+  );
   assertEquals(staffSessionV2NeedsRenewal(token, now), false);
   assertEquals(
     staffSessionV2NeedsRenewal(token, now + STAFF_SESSION_V2_TTL_MS / 2 + 1),
