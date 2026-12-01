@@ -3,9 +3,15 @@ import {
   decodeStaffPasscodeHeader,
   forwardedClientIp,
   issueStaffSessionToken,
+  issueStaffSessionTokenV2,
+  STAFF_SESSION_V2_MAX_TTL_MS,
+  STAFF_SESSION_V2_TTL_MS,
   staffIpFingerprint,
   staffPasscodeMatches,
   staffSessionTokenMatches,
+  staffSessionTokenMatchesAny,
+  staffSessionV2NeedsRenewal,
+  staffSessionV2TokenMatches,
 } from "./staff-auth.ts";
 
 Deno.test("staff authentication helpers normalize and conceal client identity", async () => {
@@ -88,9 +94,124 @@ Deno.test("staff session token is signed, tamper-resistant, and expires", async 
   );
   assertEquals(
     await staffSessionTokenMatches(
-      `${token.slice(0, -1)}x`,
+      `${token.slice(0, -1)}${token.endsWith("x") ? "y" : "x"}`,
       "synthetic-service-secret",
       "synthetic-passcode",
+      now,
+    ),
+    false,
+  );
+});
+
+Deno.test("staff v2 session is verifier-bound, bounded, tamper-resistant, and renewable", async () => {
+  const now = 1_800_000_000_000;
+  const serviceSecret = "synthetic-service-secret";
+  const verifierHash = "a".repeat(64);
+  const token = await issueStaffSessionTokenV2(
+    serviceSecret,
+    verifierHash,
+    now,
+  );
+  assertEquals(token.startsWith("v2."), true);
+  assertEquals(
+    await staffSessionV2TokenMatches(token, serviceSecret, verifierHash, now),
+    true,
+  );
+  assertEquals(
+    await staffSessionV2TokenMatches(token, serviceSecret, "b".repeat(64), now),
+    false,
+  );
+  assertEquals(
+    await staffSessionV2TokenMatches(
+      token,
+      "different-service-secret",
+      verifierHash,
+      now,
+    ),
+    false,
+  );
+  assertEquals(
+    await staffSessionV2TokenMatches(
+      token,
+      serviceSecret,
+      verifierHash,
+      now + STAFF_SESSION_V2_TTL_MS,
+    ),
+    false,
+  );
+  assertEquals(
+    await staffSessionV2TokenMatches(
+      `${token.slice(0, -1)}${token.endsWith("x") ? "y" : "x"}`,
+      serviceSecret,
+      verifierHash,
+      now,
+    ),
+    false,
+  );
+  assertEquals(
+    await staffSessionV2TokenMatches(
+      "v2.123.bad",
+      serviceSecret,
+      verifierHash,
+      now,
+    ),
+    false,
+  );
+  assertEquals(
+    await staffSessionV2TokenMatches(
+      token,
+      serviceSecret,
+      verifierHash,
+      now + STAFF_SESSION_V2_MAX_TTL_MS,
+    ),
+    false,
+  );
+  assertEquals(staffSessionV2NeedsRenewal(token, now), false);
+  assertEquals(
+    staffSessionV2NeedsRenewal(token, now + STAFF_SESSION_V2_TTL_MS / 2 + 1),
+    true,
+  );
+  let rejectedLongTtl = false;
+  try {
+    await issueStaffSessionTokenV2(
+      serviceSecret,
+      verifierHash,
+      now,
+      STAFF_SESSION_V2_MAX_TTL_MS + 1,
+    );
+  } catch {
+    rejectedLongTtl = true;
+  }
+  assertEquals(rejectedLongTtl, true);
+});
+
+Deno.test("staff-reply accepts shared v2 and legacy 8-hour sessions", async () => {
+  const now = 1_800_000_000_000;
+  const serviceSecret = "synthetic-service-secret";
+  const passcode = "synthetic-passcode";
+  const verifierHash = "d4".repeat(32);
+  const legacy = await issueStaffSessionToken(serviceSecret, passcode, now);
+  const v2 = await issueStaffSessionTokenV2(serviceSecret, verifierHash, now);
+  assertEquals(
+    await staffSessionTokenMatchesAny(legacy, serviceSecret, passcode, "", now),
+    true,
+  );
+  assertEquals(
+    await staffSessionTokenMatchesAny(
+      v2,
+      serviceSecret,
+      passcode,
+      verifierHash,
+      now,
+    ),
+    true,
+  );
+  assertEquals(
+    await staffSessionTokenMatchesAny(
+      v2,
+      serviceSecret,
+      passcode,
+      "e5".repeat(32),
       now,
     ),
     false,
