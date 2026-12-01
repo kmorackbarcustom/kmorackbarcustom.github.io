@@ -1651,9 +1651,15 @@ try {
     {
       label: 'holiday',
       expression: "RAISE WARNING 'TELEGRAM_NOTIFY_SECRET missing; holiday notification skipped';",
-      insert: "SET client_min_messages=warning; INSERT INTO public.holidays(date, reason) VALUES (date '2099-12-30', 'T3 warning mutation');",
+      insert: () => `SET client_min_messages=warning; INSERT INTO public.holidays(date, reason) VALUES (date '2099-12-30', 'T3 warning mutation ${randomUUID()}');`,
     },
   ];
+  // The booking-rpc baseline intentionally loads only booking and holiday tables.
+  // Model the live order INSERT trigger with the minimum columns it reads.
+  sql(`CREATE TABLE public.orders (order_id text, start_date date, due_date date);
+    CREATE TRIGGER on_order_insert_telegram AFTER INSERT ON public.orders
+      FOR EACH ROW WHEN (NEW.order_id IS NOT NULL AND NEW.start_date IS NOT NULL AND NEW.due_date IS NOT NULL)
+      EXECUTE FUNCTION public.notify_telegram_order();`);
   for (const mutation of warningMutations) {
     if (!notifySql.includes(mutation.expression)) throw new Error(`Could not construct ${mutation.label} missing-secret warning mutation`);
     const warningMutantFile = path.join(dataDir, `mutant-notify-${mutation.label}-warning.sql`);
