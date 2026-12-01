@@ -6,10 +6,11 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..');
 const defaultAllowlist = path.join(repoRoot, 'docs/pages-allowlist/allowlist.txt');
 const blockedRoots = new Set([
-  '.github', 'bk01-pilot', 'docs', 'outputs', 'scripts', 'supabase',
+  '.git', '.github', 'bk01-pilot', 'docs', 'outputs', 'scripts', 'supabase',
   'supabase-hr', 'tests',
 ]);
 const blockedNames = new Set(['.env', 'key.txt', 'HANDOFF.md']);
+const blockedNamePatterns = [/^CODEX_TASK_/i, /^AGY_TASK/i, /^HANDOFF.*\.md$/i, /\.md$/i];
 
 function parseAllowlist(text) {
   return text.split(/\r?\n/).map((line) => line.trim())
@@ -24,7 +25,7 @@ function validateRelativePosixPath(entry) {
   if (segments.some((segment) => !segment || segment === '.' || segment === '..')) {
     throw new Error(`Unsafe allowlist path: ${entry}`);
   }
-  if (blockedRoots.has(segments[0]) || segments.some((segment) => blockedNames.has(segment))) {
+  if (blockedRoots.has(segments[0]) || segments.some((segment) => blockedNames.has(segment) || blockedNamePatterns.some((pattern) => pattern.test(segment)))) {
     throw new Error(`Internal path is forbidden in Pages allowlist: ${entry}`);
   }
   if (segments.some((segment) => segment.startsWith('.env'))) {

@@ -66,6 +66,16 @@ assert.ok(credential, 'the approved source line must contain the expected creden
 const currentFiles = trackedTextFiles();
 assert.equal(trackedCredentialHits(currentFiles, credential).length, 0, 'credential must be absent from all tracked working-tree files');
 
+function assertContextTableRow(content) {
+  const row = content.split(/\r?\n/)[44];
+  assert.match(row, /^\|.*\|$/, 'staff verifier context must remain a two-column Markdown table row');
+  assert.match(row, /รวมรหัสร้าน KMO เหลือ \(ไม่เก็บค่าในรีโป\) ตัวเดียว.*unify internal-proxy verifier \+ staff-reply `STAFF_PASSCODE` secret/, 'staff verifier meaning must remain without storing its value');
+}
+assertContextTableRow(currentFiles.get(contextPath));
+const malformedContext = currentFiles.get(contextPath).split(/\r?\n/);
+malformedContext[44] = malformedContext[44].replace(/^\|/, '').replace(/\|$/, '');
+assert.throws(() => assertContextTableRow(malformedContext.join('\n')), /two-column Markdown table row/, 'removing table delimiters must fail');
+
 // Simulate reverting the approved line in memory only; the scanner must detect it.
 const revertedContext = currentFiles.get(contextPath).split(/\r?\n/);
 revertedContext[44] = approvedLine;
@@ -105,4 +115,4 @@ try {
   await rm(temp, { recursive: true, force: true });
 }
 
-console.log('PASS 5/5: tracked credential absent; in-memory revert detected; env patterns correct; example files allowed; reverted ignore rule detected.');
+console.log('PASS 7/7: tracked credential absent; in-memory credential revert detected; table row structure and meaning checked; malformed row detected; env patterns correct; examples allowed; reverted ignore rule detected.');

@@ -2,7 +2,7 @@
 
 This is an inactive publishing preparation. The repository's Pages settings are not changed by these files. Do not enable publishing until the owner approves the migration and the deployed output has been reviewed.
 
-`allowlist.txt` contains explicit POSIX paths only. The copier rejects internal repository areas even if someone adds one to the list. It does not copy directories recursively, so a new runtime asset must be reviewed and added by exact path.
+`allowlist.txt` contains explicit POSIX file paths only. The copier rejects internal repository roots (including `.git`), environment files, task and handoff files, and Markdown files even if someone adds them to the list. It does not copy directories recursively or infer dependencies, so review each runtime asset and add its exact path. `pages-allowlist.test.mjs` checks local references in allowlisted HTML and JavaScript files against the list.
 
 Run the local check with:
 
