@@ -1,5 +1,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js'
 
+StaffAuth.configure({ baseUrl: `${SUPABASE_URL}/functions/v1/internal-proxy`, anonKey: SUPABASE_ANON_KEY })
+
 // ponytail: ทุก call ยิงผ่าน internal-proxy (service_role ฝั่ง server + staff key)
 // แทน SDK+anon key ตรงๆ เพราะ bucket/table นี้ปิด anon เข้าถึงทั้งหมดแล้ว
 
@@ -7,28 +9,14 @@ const BUCKET_NAME = 'vehicle-intake-images'
 const imageBlobCache = new Map()
 
 async function fetchWithProxy(endpoint, options = {}) {
-    let staffKey = localStorage.getItem('kmo_staff_key');
-    if (!staffKey) {
-        staffKey = prompt('กรุณากรอกรหัสผ่านร้าน KMO เพื่อบันทึกใบรับรถ:');
-        if (staffKey) localStorage.setItem('kmo_staff_key', staffKey);
-    }
-
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/internal-proxy/${endpoint}`, {
+    return StaffAuth.staffFetch(endpoint, {
         ...options,
         headers: {
             ...options.headers,
             'apikey': SUPABASE_ANON_KEY,
             'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-            'x-staff-key': staffKey || '',
         },
-    });
-
-    if (res.status === 401) {
-        localStorage.removeItem('kmo_staff_key');
-        alert('รหัสผ่านร้านไม่ถูกต้อง กรุณารีเฟรชเพื่อเข้าสู่ระบบใหม่');
-        throw new Error('Unauthorized');
-    }
-    return res;
+    })
 }
 
 function sanitizeSearchTerm(value) {
