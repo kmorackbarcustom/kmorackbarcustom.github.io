@@ -197,8 +197,8 @@ try {
   const migration = migrationFile;
   const round1Migration = path.join(dataDir,'round1-migration.sql');
   const round1Down = path.join(dataDir,'round1-down.sql');
-  await gitShowTo(round1Migration,'HEAD:supabase/migrations/20261201130000_kmo_ai_roles.sql');
-  await gitShowTo(round1Down,'HEAD:supabase/rollback/20261201130000_kmo_ai_roles.down.sql');
+  await gitShowTo(round1Migration,'478680af:supabase/migrations/20261201130000_kmo_ai_roles.sql');
+  await gitShowTo(round1Down,'478680af:supabase/rollback/20261201130000_kmo_ai_roles.down.sql');
   const beforeOld = privilegeSnapshot();
   fileSql(round1Migration,'migrator');
   const oldUsage=['kmo_assistant','kmo_summary_ro'].map(role=>[role,sql(`SELECT has_schema_privilege('${role}','public','USAGE');`)]);
