@@ -5,7 +5,9 @@ WITH allowed(signature) AS (
     ('update_order_status(uuid,text,text)'),
     ('update_shopee_deadline(uuid,date,text)'),
     ('get_schedule_health()'),
-    ('get_upcoming_queue_density(date,integer)')
+    ('get_upcoming_queue_density(date,integer)'),
+    ('kmo_queue_propose(jsonb,text,date,date,uuid,text)'),
+    ('kmo_queue_place(uuid,jsonb,date,text,text,jsonb,text)')
 ), executable AS (
   SELECT p.oid,p.oid::regprocedure::text AS signature,r.role_name
   FROM pg_catalog.pg_proc p

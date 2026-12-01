@@ -40,7 +40,7 @@ try {
   const todayFile=path.join(dir,'kmo_today.sql'); await writeFile(todayFile,today,'utf8'); fileSql(todayFile);
   fileSql(path.join(repo,'supabase/migrations/20260815170000_queue_density_rpc.sql'));
   fileSql(path.join(repo,'supabase/migrations/20261201130000_kmo_ai_roles.sql'));
-  const t3=run('git',['show','f428ca88:supabase/migrations/20261201120000_kmo_queue_propose_place.sql']).out;
+  const t3=run('git',['-C',repo,'show','f428ca88:supabase/migrations/20261201120000_kmo_queue_propose_place.sql']).out;
   const t3File=path.join(dir,'t3-queue-source.sql'); await writeFile(t3File,t3,'utf8'); fileSql(t3File);
   // Supabase applies this source as postgres; align fixture ownership so its SECURITY DEFINER calls retain the source migration's owner ACL.
   sql('ALTER TABLE public.kmo_queue_unit_table OWNER TO postgres; ALTER TABLE public.kmo_queue_config OWNER TO postgres; ALTER TABLE public.kmo_queue_placements OWNER TO postgres');
@@ -57,7 +57,21 @@ try {
   sql(`INSERT INTO public.orders(id,customer_name,items,due_date,status,priority,channel,order_id) VALUES('${orderId}','queue wrapper test','[]',current_date+20,'pending','normal','customer','QUEUE-WRAPPER')`);
   const placed=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_place('${orderId}'::uuid,${items},current_date+1,'Owner','confirmed via test','[]'::jsonb,'queue-test');`);
   const placeAudit=sql(`SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_place' AND entity_id=${quote(orderId)} AND actor_id='kmo_assistant' AND metadata->>'actor_claimed'='queue-test'`);
-  record('kmo_assistant places through wrapper with audit',placed.status===0&&placed.out.includes('"ok": true')&&placeAudit==='1',`call=${placed.status}, audit=${placeAudit}, ${placed.out.trim()}`);
+  const placeBefore=sql(`SELECT (before->>'id'=${quote(orderId)})::text FROM public.audit_logs WHERE action='kmo_queue_place' AND entity_id=${quote(orderId)} AND metadata->>'actor_claimed'='queue-test'`);
+  record('kmo_assistant places through wrapper with before snapshot and audit',placed.status===0&&placed.out.includes('"ok": true')&&placeAudit==='1'&&placeBefore==='true',`call=${placed.status}, audit=${placeAudit}, before=${placeBefore}, ${placed.out.trim()}`);
+  const missingActor=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,NULL);`);
+  const missingActorAudit=sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_propose' AND metadata->>'actor_claimed'='kmo_assistant:actor_missing' AND metadata->>'status'='denied' AND metadata->>'reason'='KMO_AI_ACTOR_REQUIRED'");
+  record('missing actor returns structured denial and persists audit',missingActor.status===0&&missingActor.out.includes('KMO_AI_ACTOR_REQUIRED')&&missingActorAudit==='1',`audit=${missingActorAudit}, ${missingActor.out.trim()}`);
+  const longActor='x'.repeat(201);
+  const invalidActor=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_place('${orderId}'::uuid,${items},current_date+2,'Owner','invalid actor test','[]'::jsonb,${quote(longActor)});`);
+  const invalidActorAudit=sql(`SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_place' AND entity_id=${quote(orderId)} AND metadata->>'actor_claimed'='kmo_assistant:actor_invalid' AND metadata->>'status'='denied' AND metadata->>'reason'='KMO_AI_ACTOR_INVALID'`);
+  record('invalid actor returns structured denial and persists audit',invalidActor.status===0&&invalidActor.out.includes('KMO_AI_ACTOR_INVALID')&&invalidActorAudit==='1',`audit=${invalidActorAudit}, ${invalidActor.out.trim()}`);
+  const errorOrderId=sql("SELECT gen_random_uuid()::text");
+  sql(`INSERT INTO public.orders(id,customer_name,items,due_date,status,priority,channel,order_id) VALUES('${errorOrderId}','queue error test','[]',current_date+20,'pending','normal','customer','QUEUE-ERROR')`);
+  const t3Error=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_place('${errorOrderId}'::uuid,${items},current_date+1,'Owner','','[]'::jsonb,'queue-error-test');`);
+  const t3ErrorAudit=sql(`SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_place' AND entity_id=${quote(errorOrderId)} AND metadata->>'actor_claimed'='queue-error-test' AND metadata->>'status'='error' AND after->>'error_code'='KMO_QUEUE_OPERATION_FAILED'`);
+  const noPlacement=sql(`SELECT count(*) FROM public.kmo_queue_placements WHERE order_id=${quote(errorOrderId)}::uuid`);
+  record('T3 exception rolls back its sub-block and persists structured error audit',t3Error.status===0&&t3Error.out.includes('KMO_QUEUE_OPERATION_FAILED')&&t3ErrorAudit==='1'&&noPlacement==='0',`audit=${t3ErrorAudit}, placements=${noPlacement}, ${t3Error.out.trim()}`);
   const directPropose=role('kmo_assistant',`SELECT public.kmo_queue_propose(${items},'Customer',current_date+10);`);
   const directPlace=role('kmo_assistant',`SELECT public.kmo_queue_place('${orderId}'::uuid,${items},current_date+2,'Owner','direct attempt');`);
   record('assistant cannot call public queue functions directly',directPropose.status!==0&&directPropose.out.includes('permission denied for schema public')&&directPlace.status!==0&&directPlace.out.includes('permission denied for schema public'),`propose=${directPropose.out.trim()}; place=${directPlace.out.trim()}`);
@@ -66,6 +80,13 @@ try {
     const r=role(who,`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,'blocked');`);
     record(`${who} cannot execute queue wrapper`,r.status!==0&&r.out.includes('permission denied'));
   }
+  const auditExec=run(psql,args('cluster_admin',['-At','-f',path.join(here,'audit_exec.sql')])).out;
+  record('audit_exec allowlist is green after T2/T3/wrapper apply',auditExec.includes('GREEN: NO EXTRA EXECUTE PRIVILEGE')&&!auditExec.includes('RED:'),auditExec.trim());
+  const auditExecSource=await readFile(path.join(here,'audit_exec.sql'),'utf8');
+  const auditExecMutant=auditExecSource.replace(/,\s*\('kmo_queue_propose\(jsonb,text,date,date,uuid,text\)'\),\s*\('kmo_queue_place\(uuid,jsonb,date,text,text,jsonb,text\)'\)/,'').replace("    ('get_upcoming_queue_density(date,integer)'),", "    ('get_upcoming_queue_density(date,integer)')");
+  const auditExecMutantFile=path.join(dir,'audit-exec-mutant.sql'); await writeFile(auditExecMutantFile,auditExecMutant,'utf8');
+  const mutantAuditExec=run(psql,args('cluster_admin',['-At','-f',auditExecMutantFile])).out;
+  const auditAllowlistCaught=mutantAuditExec.includes('RED: EXTRA EXECUTE PRIVILEGE'); mutations.push({label:'queue wrapper signatures omitted from audit_exec allowlist',caught:auditAllowlistCaught}); record('mutation detected: queue wrapper signatures omitted from audit_exec allowlist',auditAllowlistCaught,mutantAuditExec.trim());
   fileSql(path.join(repo,'supabase/rollback/20261201140000_kmo_ai_queue_wrappers.down.sql'));
   record('rollback removes both wrapper signatures',sql("SELECT to_regprocedure('kmo_ai.kmo_queue_propose(jsonb,text,date,date,uuid,text)') IS NULL AND to_regprocedure('kmo_ai.kmo_queue_place(uuid,jsonb,date,text,text,jsonb,text)') IS NULL")==='t');
   // Mutation tests each rebuild T2 then execute a modified copy of the exact T3 wrapper migration.
@@ -73,7 +94,9 @@ try {
     ['REVOKE omitted',wrappers.replaceAll('REVOKE ALL ON FUNCTION kmo_ai.','-- mutation: REVOKE omitted for kmo_ai.'),()=>sql("SELECT has_function_privilege('anon','kmo_ai.kmo_queue_propose(jsonb,text,date,date,uuid,text)','EXECUTE') OR has_function_privilege('anon','kmo_ai.kmo_queue_place(uuid,jsonb,date,text,text,jsonb,text)','EXECUTE')")==='t'],
     ['GRANT omitted',wrappers.replaceAll('GRANT EXECUTE ON FUNCTION kmo_ai.','-- mutation: GRANT omitted for kmo_ai.'),()=>role('kmo_assistant',`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,'mutant');`).status!==0],
     ['propose audit omitted',wrappers.replace(/  PERFORM kmo_ai\.write_audit\('kmo_queue_propose'[\s\S]*?\);/,'  NULL;'),()=>{const call=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,'mutant');`); return call.status===0&&sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_propose' AND metadata->>'actor_claimed'='mutant'")==='0';}],
-    ['place audit omitted',wrappers.replace(/  PERFORM kmo_ai\.write_audit\('kmo_queue_place'[\s\S]*?\);/,'  NULL;'),()=>{const id=sql("SELECT gen_random_uuid()::text"); sql(`INSERT INTO public.orders(id,status,due_date,channel,priority,order_id) VALUES('${id}','pending',current_date+20,'customer','normal','QUEUE-MUTANT')`); const call=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_place('${id}'::uuid,${items},current_date+2,'Owner','mutant','[]'::jsonb,'mutant');`); return call.status===0&&sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_place' AND metadata->>'actor_claimed'='mutant'")==='0';}]
+    ['place audit omitted',wrappers.replace(/  PERFORM kmo_ai\.write_audit\('kmo_queue_place'[\s\S]*?\);/,'  NULL;'),()=>{const id=sql("SELECT gen_random_uuid()::text"); sql(`INSERT INTO public.orders(id,status,due_date,channel,priority,order_id) VALUES('${id}','pending',current_date+20,'customer','normal','QUEUE-MUTANT')`); const call=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_place('${id}'::uuid,${items},current_date+2,'Owner','','[]'::jsonb,'mutant');`); return call.status===0&&sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_place' AND metadata->>'actor_claimed'='mutant'")==='0';}],
+    ['denied actor audit omitted',wrappers.replace(/  PERFORM kmo_ai\.write_audit\('kmo_queue_propose'[\s\S]*?\);/,'  NULL;'),()=>{const before=sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_propose' AND metadata->>'actor_claimed'='kmo_assistant:actor_missing'"); const call=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_propose(${items},'Customer',current_date+10,NULL,NULL,NULL);`); const after=sql("SELECT count(*) FROM public.audit_logs WHERE action='kmo_queue_propose' AND metadata->>'actor_claimed'='kmo_assistant:actor_missing'"); return call.status===0&&after===before;}],
+    ['place before snapshot omitted',wrappers.replace('  SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id;','  NULL;'),()=>{const id=sql("SELECT gen_random_uuid()::text"); sql(`INSERT INTO public.orders(id,status,due_date,channel,priority,order_id) VALUES('${id}','pending',current_date+20,'customer','normal','QUEUE-MUTANT')`); const call=role('kmo_assistant',`SELECT kmo_ai.kmo_queue_place('${id}'::uuid,${items},current_date+2,'Owner','mutant','[]'::jsonb,'mutant');`); return call.status===0&&sql(`SELECT (before IS NULL)::text FROM public.audit_logs WHERE action='kmo_queue_place' AND entity_id='${id}'`)==='true';}]
   ];
   for(const [label,mutant,probe] of cases) {
     fileSql(path.join(repo,'supabase/migrations/20261201130000_kmo_ai_roles.sql'));
@@ -89,4 +112,4 @@ finally { if(started) run(pgctl,['-D',dir,'-m','immediate','-w','stop'],{ok:fals
 const summary=`passed=${passed.length} failed=${failed.length} mutation_red=${mutations.filter(x=>x.caught).length}/${mutations.length}`;
 console.log(`SUMMARY ${summary}`);
 if(process.env.KMO_QUEUE_REPORT_PATH) await writeFile(process.env.KMO_QUEUE_REPORT_PATH,`# KMO queue wrapper tests\n\n- ${summary}\n- PostgreSQL 17, loopback disposable cluster\n- Source fixture: actual T3 migration at f428ca88 and T2 roles migration\n\n## Cases\n\n${[...passed.map(x=>`- PASS ${x}`),...failed.map(x=>`- FAIL ${x}`),...mutations.map(x=>`- MUTATION ${x.caught?'RED':'MISSED'} ${x.label}`)].join('\n')}\n`,'utf8');
-if(failed.length||mutations.length!==4||mutations.some(m=>!m.caught)) process.exitCode=1;
+if(failed.length||mutations.length!==8||mutations.some(m=>!m.caught)) process.exitCode=1;

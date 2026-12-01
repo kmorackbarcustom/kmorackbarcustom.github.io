@@ -10,7 +10,7 @@ Run the migration in one transaction (`psql --single-transaction -f ...` or an e
 
 - `kmo_summary_ro`: `kmo_ai.orders_summary` and `kmo_ai.bookings_summary` only.
 - `kmo_assistant`: the two summary views plus `kmo_ai.orders`, `bookings`, `customers`, `holidays`, `production_allocations`, and `ai_followups` when the source table exists. There are no views for `system_settings`, `shop_config`, `audit_logs`, or `line_*` tables.
-- No write privileges are granted on views. The assistant writes through the six `kmo_ai` wrappers, which append audit rows in the same transaction. `actor_id` records `session_user`; the supplied `p_actor` is retained as `metadata.actor_claimed` and must be 1–200 nonblank characters.
+- No write privileges are granted on views. The assistant writes through the eight allowlisted `kmo_ai` wrappers, which append audit rows in the same transaction. `actor_id` records `session_user`; valid supplied `p_actor` is retained as `metadata.actor_claimed` and must be 1–200 nonblank characters. Queue wrappers audit missing/invalid actor attempts under fixed valid `actor_claimed` values and return a structured denial. A queue operation exception rolls back the T3 sub-block, appends an `error` audit row, and returns a structured failure result.
 - `default_transaction_read_only=on` is a convenience default only. A role can change its own settings; this does not grant access to `public` or write privileges on the views.
 - PostgreSQL gives new functions and procedures `PUBLIC EXECUTE` by default. Every future `kmo_ai` function must revoke `EXECUTE` from `PUBLIC` in its own DDL, then grant only the intended role. `audit_exec.sql` checks the `kmo_ai` function allowlist and reports role settings; it deliberately does not use function ACLs as the public boundary check.
 - PostgreSQL TEMP objects and large objects remain available under their normal defaults. Rollback reassigns/drops role-owned objects before dropping the roles.
@@ -88,4 +88,4 @@ Coverage includes snapshots of effective schema/function/table/sequence privileg
 
 ## T3 extension point
 
-Add queue wrappers in `kmo_ai` using the pinned `search_path` pattern. Revoke `PUBLIC EXECUTE` in each function's DDL, grant only intended execution to `kmo_assistant`, update `audit_exec.sql` and its allowlist, and call `kmo_ai.write_audit` for writes.
+Queue wrappers in `kmo_ai` use the pinned `search_path` pattern. Revoke `PUBLIC EXECUTE` in each function's DDL, grant only intended execution to `kmo_assistant`, include each signature in `audit_exec.sql`'s allowlist, and call `kmo_ai.write_audit` for every invocation path. Queue wrappers return structured denials/errors after recording the audit so the audit row survives the failed T3 sub-block.
