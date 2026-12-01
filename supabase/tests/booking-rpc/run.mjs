@@ -788,19 +788,47 @@ async function runIdempotencyAndIds(today) {
     sql(`SELECT count(DISTINCT job_id) FROM public.bookings WHERE job_id IN ('KLI-${ym}-9999','${overflow}');`) === '2',
     `counter=${overflow}, unique rows=2`);
 
-  const overflowMutant = path.join(dataDir, 'mutant-job-id-lpad.sql');
-  await writeFile(overflowMutant, `BEGIN;
-DELETE FROM public.bookings WHERE job_id='KLI-${ym}-9999';
+  const overflowFixture = `DELETE FROM public.bookings WHERE job_id IN ('KLI-${ym}-9999','KLI-${ym}-10000');
 INSERT INTO public.bookings(job_id,appointment_date,pickup_date) VALUES ('KLI-${ym}-9999','${date}','${plus(date,3)}');
 INSERT INTO public.booking_job_counters(prefix,ym,last_seq) VALUES ('KLI','${ym}',9998)
-  ON CONFLICT (prefix,ym) DO UPDATE SET last_seq=9998;
+  ON CONFLICT (prefix,ym) DO UPDATE SET last_seq=9998;`;
+  const overflowControl = path.join(dataDir, 'overflow-control.sql');
+  await writeFile(overflowControl, `BEGIN;
+${overflowFixture}
+SELECT test_support.assert(public.kmo_next_job_id('line') = 'KLI-${ym}-10000', 'five digit job ID invariant');
+ROLLBACK;
+`);
+  const overflowControlResult = tool(psql, psqlArgs(['-f', overflowControl]));
+  record('five digit job ID invariant passes on real function with clean fixture', overflowControlResult.status === 0);
+
+  const overflowMutant = path.join(dataDir, 'mutant-job-id-lpad.sql');
+  await writeFile(overflowMutant, `BEGIN;
+${overflowFixture}
+SELECT test_support.assert(
+  replace(pg_get_functiondef('public.kmo_next_job_id(text)'::regprocedure), 'CASE WHEN v_seq > 9999 THEN v_seq::text ELSE lpad(v_seq::text, 4, ''0'') END', 'lpad(v_seq::text, 4, ''0'')')
+    <> pg_get_functiondef('public.kmo_next_job_id(text)'::regprocedure),
+  'overflow mutant replacement must change function definition'
+);
 SELECT replace(pg_get_functiondef('public.kmo_next_job_id(text)'::regprocedure), 'CASE WHEN v_seq > 9999 THEN v_seq::text ELSE lpad(v_seq::text, 4, ''0'') END', 'lpad(v_seq::text, 4, ''0'')') \\gexec
 SELECT test_support.assert(public.kmo_next_job_id('line') = 'KLI-${ym}-10000', 'five digit job ID invariant');
 ROLLBACK;
 `);
   const overflowMutantResult = tool(psql, psqlArgs(['-f', overflowMutant]), { allowFailure: true });
-  record('mutant rejected: five digit sequence truncated by lpad', overflowMutantResult.status !== 0 && overflowMutantResult.out.includes('ASSERTION_FAILED'),
+  record('mutant rejected: five digit sequence truncated by lpad', overflowMutantResult.status !== 0 && overflowMutantResult.out.includes('ASSERTION_FAILED: five digit job ID invariant'),
     overflowMutantResult.out.split(/\r?\n/).find(line => line.includes('ASSERTION_FAILED')) || `exit=${overflowMutantResult.status}`);
+  const overflowMismatch = path.join(dataDir, 'mutant-job-id-lpad-no-match.sql');
+  await writeFile(overflowMismatch, `BEGIN;
+${overflowFixture}
+SELECT test_support.assert(
+  replace(pg_get_functiondef('public.kmo_next_job_id(text)'::regprocedure), 'deliberately wrong search text', 'lpad(v_seq::text, 4, ''0'')')
+    <> pg_get_functiondef('public.kmo_next_job_id(text)'::regprocedure),
+  'overflow mutant replacement must change function definition'
+);
+ROLLBACK;
+`);
+  const overflowMismatchResult = tool(psql, psqlArgs(['-f', overflowMismatch]), { allowFailure: true });
+  record('overflow mutant replacement mismatch fails loudly', overflowMismatchResult.status !== 0 && overflowMismatchResult.out.includes('ASSERTION_FAILED: overflow mutant replacement must change function definition'),
+    overflowMismatchResult.out.split(/\r?\n/).find(line => line.includes('ASSERTION_FAILED')) || `exit=${overflowMismatchResult.status}`);
   // Thai-month boundary: freeze now() inside the function copy (rolled back) and assert YYMM.
   const frozen = path.join(dataDir, 'frozen-now.sql');
   const at = ts => `BEGIN;

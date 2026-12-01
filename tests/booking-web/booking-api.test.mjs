@@ -172,9 +172,9 @@ test('legacy day usage excludes canceled rows for both missing-RPC fallback erro
     const day = '2026-11-16';
     const fetchImpl = async target => target.endsWith('/get_booking_day_usage') ? error
       : target.endsWith('/get_booking_availability') ? json([
+        { appointment_date: day, queue_status: null },
         { appointment_date: day, queue_status: 'ยืนยัน' },
-        { appointment_date: day, queue_status: 'ยกเลิก' },
-        { appointment_date: day }
+        { appointment_date: day, queue_status: 'ยกเลิก' }
       ]) : json([]);
     const rows = await apiWith(fetchImpl).loadDayUsage(day, day);
     assert.equal(rows[0].used, 2);
