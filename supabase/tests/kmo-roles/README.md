@@ -68,7 +68,9 @@ where n.nspname='public' and p.oid in (
   'public.create_shopee_order(jsonb)'::regprocedure,
   'public.create_customer_order(jsonb)'::regprocedure,
   'public.update_order_status(uuid,text)'::regprocedure,
-  'public.update_shopee_deadline(uuid,date)'::regprocedure
+  'public.update_shopee_deadline(uuid,date)'::regprocedure,
+  'public.get_schedule_health()'::regprocedure,
+  'public.get_upcoming_queue_density(date,integer)'::regprocedure
 );
 ```
 
