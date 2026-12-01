@@ -58,6 +58,24 @@ test('401 clears session, asks once, and retries once without storing passcode',
   global.prompt = undefined;
 });
 
+test('a second 401 clears the replacement token and stops without looping', async () => {
+  local.set('kmo_staff_session', 'expired-token');
+  let calls = 0;
+  let prompts = 0;
+  global.prompt = () => { prompts++; return 'one-time-passcode'; };
+  global.fetch = async (url) => {
+    calls++;
+    if (String(url).endsWith('/auth/session')) return response(200, { session: 'rejected-token' });
+    return response(401);
+  };
+  const result = await auth.staffFetch('orders');
+  assert.equal(result.status, 401);
+  assert.equal(calls, 3);
+  assert.equal(prompts, 1);
+  assert.equal(local.has('kmo_staff_session'), false);
+  global.prompt = undefined;
+});
+
 test('renewal response replaces stored session and logout clears both storage scopes', async () => {
   local.set('kmo_staff_session', 'current-token');
   global.fetch = async (_url, options) => {

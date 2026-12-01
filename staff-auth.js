@@ -122,7 +122,11 @@
     const response = await root.fetch(url, { ...options, headers });
     const renewed = response.headers.get("x-staff-session");
     if (renewed && renewed !== token) setSession(renewed);
-    if (response.status !== 401 || !canRetry) return response;
+    if (response.status !== 401) return response;
+    if (!canRetry) {
+      logout();
+      return response;
+    }
     logout();
     await ensureSession(input, true);
     return requestWithSession(url, options, input, false);
