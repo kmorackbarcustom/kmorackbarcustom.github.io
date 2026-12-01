@@ -1,11 +1,18 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createServiceClient, requiredEnv } from "../_shared/database.ts";
+import {
+  issueStaffSessionTokenV2,
+  staffSessionV2NeedsRenewal,
+  staffSessionV2TokenMatches,
+} from "../_shared/staff-auth.ts";
 
 const ALLOWED_ORIGIN = "https://kmorackbarcustom.github.io";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-staff-key, prefer, accept",
+  "Access-Control-Allow-Headers":
+    "authorization, apikey, content-type, x-staff-key, x-staff-session, prefer, accept",
+  "Access-Control-Expose-Headers": "x-staff-session",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS, PUT, DELETE, PATCH",
 };
 
@@ -39,9 +46,6 @@ type StaffPasscodeVerifier = {
 // both in sync) with the new value FIRST, or staff get locked out of admin-shop-config/
 // AdminOrderDashboard/bookingdashboard/vehicle-intake like 2026-08-26 → 2026-08-28.
 const VERIFIER_SETTING_KEY = "staff_passcode_verifier";
-const VERIFIER_CACHE_MS = 5 * 60 * 1000;
-let cachedVerifier: StaffPasscodeVerifier | null = null;
-let verifierCachedAt = 0;
 
 function hexToBytes(hex: string): Uint8Array {
   if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2 !== 0) {
@@ -80,9 +84,6 @@ function parseVerifier(raw: unknown): StaffPasscodeVerifier {
 }
 
 async function loadStaffPasscodeVerifier(): Promise<StaffPasscodeVerifier> {
-  const now = Date.now();
-  if (cachedVerifier && now - verifierCachedAt < VERIFIER_CACHE_MS) return cachedVerifier;
-
   const supabase = createServiceClient();
   const { data, error } = await supabase
     .from("system_settings")
@@ -90,15 +91,18 @@ async function loadStaffPasscodeVerifier(): Promise<StaffPasscodeVerifier> {
     .eq("key", VERIFIER_SETTING_KEY)
     .maybeSingle();
 
-  if (error) throw new Error(`Failed to load staff passcode verifier: ${error.message}`);
-  cachedVerifier = parseVerifier(data?.value);
-  verifierCachedAt = now;
-  return cachedVerifier;
+  if (error) {
+    throw new Error(`Failed to load staff passcode verifier: ${error.message}`);
+  }
+  return parseVerifier(data?.value);
 }
 
-async function isValidStaffPasscode(input: string | null): Promise<boolean> {
+async function isValidStaffPasscode(
+  input: string | null,
+  verifier?: StaffPasscodeVerifier,
+): Promise<boolean> {
   if (!input) return false;
-  const verifier = await loadStaffPasscodeVerifier();
+  const activeVerifier = verifier ?? await loadStaffPasscodeVerifier();
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(input),
@@ -106,13 +110,37 @@ async function isValidStaffPasscode(input: string | null): Promise<boolean> {
     false,
     ["deriveBits"],
   );
-  const derived = new Uint8Array(await crypto.subtle.deriveBits({
-    name: "PBKDF2",
-    hash: "SHA-256",
-    salt: hexToBytes(verifier.saltHex),
-    iterations: verifier.iterations,
-  }, keyMaterial, 256));
-  return constantTimeEqual(derived, hexToBytes(verifier.hashHex));
+  const derived = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      {
+        name: "PBKDF2",
+        hash: "SHA-256",
+        salt: hexToBytes(activeVerifier.saltHex).buffer as ArrayBuffer,
+        iterations: activeVerifier.iterations,
+      },
+      keyMaterial,
+      256,
+    ),
+  );
+  return constantTimeEqual(derived, hexToBytes(activeVerifier.hashHex));
+}
+
+function unauthorized(): Response {
+  return new Response(JSON.stringify({ error: "Unauthorized" }), {
+    status: 401,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function attachSession(response: Response, token: string | null): Response {
+  if (!token) return response;
+  const headers = new Headers(response.headers);
+  headers.set("x-staff-session", token);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function isPathAllowed(path: string, method: string): boolean {
@@ -127,24 +155,90 @@ function isPathAllowed(path: string, method: string): boolean {
   if (cleanPath === "system_settings" && method === "GET") return true;
   return false;
 }
-serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+type InternalProxyDependencies = {
+  serviceRoleKey: () => string;
+  verifier: () => Promise<StaffPasscodeVerifier>;
+  passcodeMatches: (
+    input: string | null,
+    verifier: StaffPasscodeVerifier,
+  ) => Promise<boolean>;
+};
+
+export async function handleInternalProxy(
+  req: Request,
+  overrides: Partial<InternalProxyDependencies> = {},
+): Promise<Response> {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
 
   try {
-    const clientKey = req.headers.get("x-staff-key");
-    if (!(await isValidStaffPasscode(clientKey))) {
-      return new Response(
-        JSON.stringify({ error: "Unauthorized: Invalid x-staff-key" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    const deps: InternalProxyDependencies = {
+      serviceRoleKey: () => requiredEnv("SUPABASE_SERVICE_ROLE_KEY"),
+      verifier: loadStaffPasscodeVerifier,
+      passcodeMatches: isValidStaffPasscode,
+      ...overrides,
+    };
+    const url = new URL(req.url);
+    const path = url.pathname.replace(
+      /^\/(functions\/v1\/)?internal-proxy\//,
+      "",
+    );
+    const verifier = await deps.verifier();
+    const suppliedSession = req.headers.get("x-staff-session");
+    const suppliedKey = req.headers.get("x-staff-key");
+    const isSessionAuth = Boolean(suppliedSession);
+    if (isSessionAuth) {
+      if (
+        !await staffSessionV2TokenMatches(
+          suppliedSession!,
+          deps.serviceRoleKey(),
+          verifier.hashHex,
+        )
+      ) {
+        return unauthorized();
+      }
+    } else if (!(await deps.passcodeMatches(suppliedKey, verifier))) {
+      return unauthorized();
+    }
+
+    if (path === "auth/session") {
+      if (req.method !== "POST" || isSessionAuth) return unauthorized();
+      const serviceRoleKey = deps.serviceRoleKey();
+      const session = await issueStaffSessionTokenV2(
+        serviceRoleKey,
+        verifier.hashHex,
+      );
+      const expiresAt = Number(session.split(".")[1]);
+      return attachSession(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            session,
+            expires_at: new Date(expiresAt).toISOString(),
+          }),
+          {
+            status: 200,
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          },
+        ),
+        session,
       );
     }
 
-    const url = new URL(req.url);
-    const path = url.pathname.replace(/^\/(functions\/v1\/)?internal-proxy\//, "");
     if (!isPathAllowed(path, req.method)) {
       return new Response(
-        JSON.stringify({ error: `Forbidden: Path '${path}' is not allowed by policy` }),
-        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        JSON.stringify({
+          error: `Forbidden: Path '${path}' is not allowed by policy`,
+        }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
       );
     }
 
@@ -176,16 +270,25 @@ serve(async (req) => {
       }
     }
 
-    return new Response(responseBody, {
+    const response = new Response(responseBody, {
       status: backendRes.status,
       statusText: backendRes.statusText,
       headers: resHeaders,
     });
+    const renewedSession = isSessionAuth && staffSessionV2NeedsRenewal(suppliedSession!)
+      ? await issueStaffSessionTokenV2(deps.serviceRoleKey(), verifier.hashHex)
+      : null;
+    return attachSession(response, renewedSession);
   } catch (error) {
     console.error("[internal-proxy] failure:", error);
     return new Response(
       JSON.stringify({ error: "Internal proxy unavailable" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      },
     );
   }
-});
+}
+
+if (import.meta.main) serve((req) => handleInternalProxy(req));

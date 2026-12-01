@@ -1,0 +1,145 @@
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { handleInternalProxy } from "./index.ts";
+import {
+  issueStaffSessionTokenV2,
+  STAFF_SESSION_V2_TTL_MS,
+} from "../_shared/staff-auth.ts";
+
+const serviceRoleKey = "synthetic-service-role-key";
+const verifier = {
+  algorithm: "pbkdf2-sha256" as const,
+  iterations: 100_000,
+  saltHex: "a1".repeat(16),
+  hashHex: "b2".repeat(32),
+};
+
+function deps() {
+  return {
+    serviceRoleKey: () => serviceRoleKey,
+    verifier: async () => verifier,
+    passcodeMatches: async (input: string | null) =>
+      input === "local-test-passcode",
+  };
+}
+
+function setTestEnvironment() {
+  Deno.env.set("SUPABASE_URL", "https://local.supabase.test");
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", serviceRoleKey);
+}
+
+function request(path: string, headers: HeadersInit = {}, method = "GET") {
+  return new Request(`https://local.test/functions/v1/internal-proxy/${path}`, {
+    method,
+    headers,
+  });
+}
+
+Deno.test("internal proxy issues v2 only for the legacy passcode and never forwards auth/session", async () => {
+  setTestEnvironment();
+  const originalFetch = globalThis.fetch;
+  let forwarded = 0;
+  globalThis.fetch = async () => {
+    forwarded++;
+    return new Response("unexpected");
+  };
+  const response = await handleInternalProxy(
+    request("auth/session", { "x-staff-key": "local-test-passcode" }, "POST"),
+    deps(),
+  );
+  const body = await response.json();
+  assertEquals(response.status, 200);
+  assertEquals(body.ok, true);
+  assertEquals(body.session.startsWith("v2."), true);
+  assertEquals(response.headers.get("x-staff-session"), body.session);
+  assertEquals(Number.isFinite(Date.parse(body.expires_at)), true);
+  assertEquals(forwarded, 0);
+
+  const denied = await handleInternalProxy(
+    request("auth/session", { "x-staff-key": "wrong-passcode" }, "POST"),
+    deps(),
+  );
+  assertEquals(denied.status, 401);
+  assertEquals(await denied.text(), '{"error":"Unauthorized"}');
+  globalThis.fetch = originalFetch;
+});
+
+Deno.test("internal proxy accepts legacy key and valid v2 session, rejects invalid session uniformly", async () => {
+  setTestEnvironment();
+  const originalFetch = globalThis.fetch;
+  const forwarded: string[] = [];
+  globalThis.fetch = async (input) => {
+    forwarded.push(String(input));
+    return new Response("[]", {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const legacy = await handleInternalProxy(
+    request("orders", { "x-staff-key": "local-test-passcode" }),
+    deps(),
+  );
+  assertEquals(legacy.status, 200);
+
+  const valid = await issueStaffSessionTokenV2(
+    serviceRoleKey,
+    verifier.hashHex,
+  );
+  const session = await handleInternalProxy(
+    request("orders", { "x-staff-session": valid }),
+    deps(),
+  );
+  assertEquals(session.status, 200);
+  assertEquals(forwarded.length, 2);
+
+  const wrongVerifier = await issueStaffSessionTokenV2(
+    serviceRoleKey,
+    "c3".repeat(32),
+  );
+  const rejectedSession = await handleInternalProxy(
+    request("orders", { "x-staff-session": wrongVerifier }),
+    deps(),
+  );
+  const rejectedKey = await handleInternalProxy(
+    request("orders", { "x-staff-key": "wrong-passcode" }),
+    deps(),
+  );
+  assertEquals(rejectedSession.status, 401);
+  assertEquals(await rejectedSession.text(), await rejectedKey.text());
+  assertEquals(forwarded.length, 2);
+  globalThis.fetch = originalFetch;
+});
+
+Deno.test("internal proxy renews near-expiry sessions and exposes the session header in CORS", async () => {
+  setTestEnvironment();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("[]");
+  const nearExpiry = await issueStaffSessionTokenV2(
+    serviceRoleKey,
+    verifier.hashHex,
+    Date.now() - STAFF_SESSION_V2_TTL_MS + 5 * 24 * 60 * 60 * 1000,
+  );
+  const response = await handleInternalProxy(
+    request("orders", { "x-staff-session": nearExpiry }),
+    deps(),
+  );
+  assertEquals(response.status, 200);
+  assertEquals(
+    response.headers.get("x-staff-session")?.startsWith("v2."),
+    true,
+  );
+  assertEquals(
+    response.headers.get("Access-Control-Expose-Headers"),
+    "x-staff-session",
+  );
+  const options = await handleInternalProxy(
+    request("orders", {}, "OPTIONS"),
+    deps(),
+  );
+  assertEquals(
+    options.headers.get("Access-Control-Allow-Headers")?.includes(
+      "x-staff-session",
+    ),
+    true,
+  );
+  globalThis.fetch = originalFetch;
+});
