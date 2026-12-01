@@ -16,6 +16,7 @@ import {
   decodeStaffPasscodeHeader,
   forwardedClientIp,
   issueStaffSessionToken,
+  staffVerifierHashFromValue,
   staffIpFingerprint,
   staffPasscodeMatches,
   staffSessionTokenMatchesAny,
@@ -563,19 +564,7 @@ serve(async (req) => {
           .select("value")
           .eq("key", "staff_passcode_verifier")
           .maybeSingle();
-        const verifierValue = verifierData?.value;
-        try {
-          const verifier = typeof verifierValue === "string"
-            ? JSON.parse(verifierValue)
-            : null;
-          if (
-            verifier?.algorithm === "pbkdf2-sha256" &&
-            typeof verifier.hashHex === "string" &&
-            /^[0-9a-f]{64}$/i.test(verifier.hashHex)
-          ) verifierHash = verifier.hashHex;
-        } catch {
-          verifierHash = "";
-        }
+        verifierHash = staffVerifierHashFromValue(verifierData?.value);
         if (verifierError) verifierHash = "";
       }
       const sessionValid = await staffSessionTokenMatchesAny(

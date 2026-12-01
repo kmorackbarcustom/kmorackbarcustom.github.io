@@ -2,7 +2,7 @@ import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { handleInternalProxy } from "./index.ts";
 import {
   issueStaffSessionTokenV2,
-  STAFF_SESSION_V2_TTL_MS,
+  STAFF_SESSION_V2_MAX_TTL_MS,
 } from "../_shared/staff-auth.ts";
 
 const serviceRoleKey = "synthetic-service-role-key";
@@ -116,15 +116,20 @@ Deno.test("internal proxy renews near-expiry sessions and exposes the session he
   const nearExpiry = await issueStaffSessionTokenV2(
     serviceRoleKey,
     verifier.hashHex,
-    Date.now() - STAFF_SESSION_V2_TTL_MS + 5 * 24 * 60 * 60 * 1000,
+    Date.now() - 25 * 24 * 60 * 60 * 1000,
   );
   const response = await handleInternalProxy(
     request("orders", { "x-staff-session": nearExpiry }),
     deps(),
   );
   assertEquals(response.status, 200);
+  const renewedToken = response.headers.get("x-staff-session")!;
+  assertEquals(renewedToken.startsWith("v2."), true);
+  assertEquals(renewedToken.split(".")[1], nearExpiry.split(".")[1]);
+  assertEquals(Number(renewedToken.split(".")[2]) > Number(nearExpiry.split(".")[2]), true);
   assertEquals(
-    response.headers.get("x-staff-session")?.startsWith("v2."),
+    Number(renewedToken.split(".")[2]) <=
+      Number(renewedToken.split(".")[1]) + STAFF_SESSION_V2_MAX_TTL_MS,
     true,
   );
   assertEquals(

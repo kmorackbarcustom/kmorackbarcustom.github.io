@@ -12,7 +12,20 @@ import {
   staffSessionTokenMatchesAny,
   staffSessionV2NeedsRenewal,
   staffSessionV2TokenMatches,
+  staffVerifierHashFromValue,
 } from "./staff-auth.ts";
+
+function tamperSignature(token: string, signatureIndex: number): string {
+  const parts = token.split(".");
+  const encoded = parts[signatureIndex].replace(/-/g, "+").replace(/_/g, "/");
+  const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+  bytes[0] ^= 1;
+  parts[signatureIndex] = btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  return parts.join(".");
+}
 
 Deno.test("staff authentication helpers normalize and conceal client identity", async () => {
   const request = new Request("https://example.test", {
@@ -94,7 +107,7 @@ Deno.test("staff session token is signed, tamper-resistant, and expires", async 
   );
   assertEquals(
     await staffSessionTokenMatches(
-      `${token.slice(0, -1)}${token.endsWith("x") ? "y" : "x"}`,
+      tamperSignature(token, 2),
       "synthetic-service-secret",
       "synthetic-passcode",
       now,
@@ -141,7 +154,7 @@ Deno.test("staff v2 session is verifier-bound, bounded, tamper-resistant, and re
   );
   assertEquals(
     await staffSessionV2TokenMatches(
-      `${token.slice(0, -1)}${token.endsWith("x") ? "y" : "x"}`,
+      tamperSignature(token, 4),
       serviceSecret,
       verifierHash,
       now,
@@ -181,6 +194,55 @@ Deno.test("staff v2 session is verifier-bound, bounded, tamper-resistant, and re
     ),
     true,
   );
+  const issuedAt = now;
+  let renewalNow = now;
+  let renewable = await issueStaffSessionTokenV2(
+    serviceSecret,
+    verifierHash,
+    issuedAt,
+    STAFF_SESSION_V2_TTL_MS,
+    issuedAt,
+  );
+  while (renewalNow + STAFF_SESSION_V2_TTL_MS < issuedAt + STAFF_SESSION_V2_MAX_TTL_MS) {
+    renewalNow += STAFF_SESSION_V2_TTL_MS / 2 + 1;
+    const remaining = Math.min(
+      STAFF_SESSION_V2_TTL_MS,
+      issuedAt + STAFF_SESSION_V2_MAX_TTL_MS - renewalNow,
+    );
+    renewable = await issueStaffSessionTokenV2(
+      serviceSecret,
+      verifierHash,
+      renewalNow,
+      remaining,
+      issuedAt,
+    );
+    assertEquals(
+      await staffSessionV2TokenMatches(renewable, serviceSecret, verifierHash, renewalNow),
+      true,
+    );
+  }
+  assertEquals(
+    await staffSessionV2TokenMatches(
+      renewable,
+      serviceSecret,
+      verifierHash,
+      issuedAt + STAFF_SESSION_V2_MAX_TTL_MS + 1,
+    ),
+    false,
+  );
+  let rejectedOverCeiling = false;
+  try {
+    await issueStaffSessionTokenV2(
+      serviceSecret,
+      verifierHash,
+      issuedAt + STAFF_SESSION_V2_MAX_TTL_MS + 1,
+      STAFF_SESSION_V2_TTL_MS,
+      issuedAt,
+    );
+  } catch {
+    rejectedOverCeiling = true;
+  }
+  assertEquals(rejectedOverCeiling, true);
   assertEquals(
     await staffSessionV2TokenMatches(
       maxLifetimeToken,
@@ -240,6 +302,18 @@ Deno.test("staff-reply accepts shared v2 and legacy 8-hour sessions", async () =
     ),
     false,
   );
+});
+
+Deno.test("staff verifier parsing accepts only the supported hash record", () => {
+  const verifierRecord = {
+    algorithm: "pbkdf2-sha256",
+    hashHex: "d4".repeat(32),
+  };
+  assertEquals(staffVerifierHashFromValue(verifierRecord), verifierRecord.hashHex);
+  assertEquals(staffVerifierHashFromValue(JSON.stringify(verifierRecord)), verifierRecord.hashHex);
+  assertEquals(staffVerifierHashFromValue({ ...verifierRecord, algorithm: "sha1" }), "");
+  assertEquals(staffVerifierHashFromValue({ ...verifierRecord, hashHex: "short" }), "");
+  assertEquals(staffVerifierHashFromValue("not-json"), "");
 });
 
 Deno.test("staff passcode header decodes UTF-8 and preserves legacy callers", () => {

@@ -2,6 +2,9 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createServiceClient, requiredEnv } from "../_shared/database.ts";
 import {
   issueStaffSessionTokenV2,
+  STAFF_SESSION_V2_MAX_TTL_MS,
+  STAFF_SESSION_V2_TTL_MS,
+  staffSessionV2IssuedAt,
   staffSessionV2NeedsRenewal,
   staffSessionV2TokenMatches,
 } from "../_shared/staff-auth.ts";
@@ -266,8 +269,25 @@ export async function handleInternalProxy(
       statusText: backendRes.statusText,
       headers: resHeaders,
     });
-    const renewedSession = isSessionAuth && staffSessionV2NeedsRenewal(suppliedSession!)
-      ? await issueStaffSessionTokenV2(deps.serviceRoleKey(), verifier.hashHex)
+    const renewalNow = Date.now();
+    const issuedAt = isSessionAuth
+      ? staffSessionV2IssuedAt(suppliedSession!)
+      : null;
+    const renewalTtl = issuedAt === null
+      ? 0
+      : Math.min(
+        STAFF_SESSION_V2_TTL_MS,
+        issuedAt + STAFF_SESSION_V2_MAX_TTL_MS - renewalNow,
+      );
+    const renewedSession = isSessionAuth && issuedAt !== null &&
+        renewalTtl > 0 && staffSessionV2NeedsRenewal(suppliedSession!, renewalNow)
+      ? await issueStaffSessionTokenV2(
+        deps.serviceRoleKey(),
+        verifier.hashHex,
+        renewalNow,
+        renewalTtl,
+        issuedAt,
+      )
       : null;
     return attachSession(response, renewedSession);
   } catch (error) {

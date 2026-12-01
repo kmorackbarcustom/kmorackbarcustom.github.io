@@ -62,16 +62,20 @@ export async function issueStaffSessionTokenV2(
   verifierHashHex: string,
   now = Date.now(),
   ttlMs = STAFF_SESSION_V2_TTL_MS,
+  issuedAt = now,
 ): Promise<string> {
   if (
     !Number.isInteger(ttlMs) || ttlMs <= 0 ||
-    ttlMs > STAFF_SESSION_V2_MAX_TTL_MS
+    ttlMs > STAFF_SESSION_V2_MAX_TTL_MS ||
+    !Number.isSafeInteger(issuedAt) || issuedAt > now ||
+    now > issuedAt + STAFF_SESSION_V2_MAX_TTL_MS ||
+    now + ttlMs > issuedAt + STAFF_SESSION_V2_MAX_TTL_MS
   ) {
     throw new Error("Invalid staff session lifetime");
   }
   const expiresAt = now + ttlMs;
   const nonce = base64Url(crypto.getRandomValues(new Uint8Array(16)));
-  const payload = `v2.${expiresAt}.${nonce}`;
+  const payload = `v2.${issuedAt}.${expiresAt}.${nonce}`;
   const secret = await staffSessionV2Secret(serviceSecret, verifierHashHex);
   return `${payload}.${
     base64Url(await staffSessionSignature(payload, secret))
@@ -84,14 +88,18 @@ export async function staffSessionV2TokenMatches(
   verifierHashHex: string,
   now = Date.now(),
 ): Promise<boolean> {
-  const [version, expiresText, nonce, signature, extra] = token.split(".");
+  const [version, issuedText, expiresText, nonce, signature, extra] = token.split(".");
+  const issuedAt = Number(issuedText);
   const expiresAt = Number(expiresText);
   if (
     version !== "v2" || extra !== undefined ||
+    !/^\d{13}$/.test(issuedText ?? "") ||
     !/^\d{13}$/.test(expiresText ?? "") ||
     !/^[A-Za-z0-9_-]{22}$/.test(nonce ?? "") ||
     !/^[A-Za-z0-9_-]{43}$/.test(signature ?? "") ||
-    expiresAt <= now || expiresAt > now + STAFF_SESSION_V2_MAX_TTL_MS
+    issuedAt > now || now > issuedAt + STAFF_SESSION_V2_MAX_TTL_MS ||
+    expiresAt <= now ||
+    expiresAt > issuedAt + STAFF_SESSION_V2_MAX_TTL_MS
   ) return false;
   let secret: string;
   try {
@@ -99,7 +107,7 @@ export async function staffSessionV2TokenMatches(
   } catch {
     return false;
   }
-  const payload = `${version}.${expiresText}.${nonce}`;
+  const payload = `${version}.${issuedText}.${expiresText}.${nonce}`;
   const expected = await staffSessionSignature(payload, secret);
   let supplied: Uint8Array;
   try {
@@ -133,10 +141,30 @@ export function staffSessionV2NeedsRenewal(
   token: string,
   now = Date.now(),
 ): boolean {
-  const [version, expiresText] = token.split(".");
+  const [version, , expiresText] = token.split(".");
   const expiresAt = Number(expiresText);
   return version === "v2" && Number.isFinite(expiresAt) &&
     expiresAt - now < STAFF_SESSION_V2_RENEWAL_THRESHOLD_MS;
+}
+
+export function staffSessionV2IssuedAt(token: string): number | null {
+  const [version, issuedText] = token.split(".");
+  if (version !== "v2" || !/^\d{13}$/.test(issuedText ?? "")) return null;
+  const issuedAt = Number(issuedText);
+  return Number.isSafeInteger(issuedAt) ? issuedAt : null;
+}
+
+export function staffVerifierHashFromValue(value: unknown): string {
+  try {
+    const verifier = typeof value === "string" ? JSON.parse(value) : value;
+    return verifier?.algorithm === "pbkdf2-sha256" &&
+        typeof verifier.hashHex === "string" &&
+        /^[0-9a-f]{64}$/i.test(verifier.hashHex)
+      ? verifier.hashHex
+      : "";
+  } catch {
+    return "";
+  }
 }
 
 export async function issueStaffSessionToken(
