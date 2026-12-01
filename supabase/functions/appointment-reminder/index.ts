@@ -38,7 +38,7 @@ export const handler = async (req: Request) => {
   try {
     const supabase = createServiceClient();
     const settings = await getSettings(supabase);
-    const scheduleGuard = shouldRunAtBangkokHour(req, Number(settings.appointment_reminder_hour ?? 10));
+    const scheduleGuard = await shouldRunAtBangkokHour(req, Number(settings.appointment_reminder_hour ?? 10));
     if (scheduleGuard) return scheduleGuard;
 
     const chatId = settings.telegram_group_chat_id;

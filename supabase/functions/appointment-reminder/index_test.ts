@@ -26,7 +26,7 @@ function mockFetch() {
 }
 
 function request() {
-  return new Request("https://fake.invalid/functions/v1/appointment-reminder?force=true", { headers: { "x-kmo-force": "true" } });
+  return new Request("https://fake.invalid/functions/v1/appointment-reminder?force=true", { headers: { "x-kmo-force": "true", "x-kmo-force-secret": "fake-force-secret" } });
 }
 
 function deliveryCalls() { return calls.filter(({ url }) => url.includes("api.telegram.org") || url.includes("api.line.me")); }

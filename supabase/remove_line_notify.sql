@@ -8,24 +8,36 @@ create or replace function public.notify_telegram_order()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
+declare
+  v_secret text;
 begin
-  perform net.http_post(
-    url := 'https://xfhpwxjywqgqefbncumm.supabase.co/functions/v1/telegram-notify',
-    headers := '{"Content-Type": "application/json"}'::jsonb,
-    body := json_build_object(
-      'type', 'INSERT',
-      'table', 'orders',
-      'record', row_to_json(new)
-    )::jsonb
-  );
+  select decrypted_secret into v_secret
+  from vault.decrypted_secrets
+  where name = 'TELEGRAM_NOTIFY_SECRET';
+
+  if v_secret is null or v_secret = '' then
+    raise warning 'TELEGRAM_NOTIFY_SECRET missing; order notification skipped';
+  else
+    perform net.http_post(
+      url := 'https://xfhpwxjywqgqefbncumm.supabase.co/functions/v1/telegram-notify',
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-kmo-notify-secret', v_secret),
+      body := jsonb_build_object(
+        'type', 'INSERT',
+        'table', 'orders',
+        'record', row_to_json(new)
+      )
+    );
+  end if;
 
   return new;
 exception when others then
+  raise warning 'notify_telegram_order failed; order write preserved';
   return new;
 end;
 $$;
+revoke all on function public.notify_telegram_order() from public, anon, authenticated;
 
 drop trigger if exists on_order_insert on public.orders;
 drop trigger if exists trigger_order_new_notification on public.orders;

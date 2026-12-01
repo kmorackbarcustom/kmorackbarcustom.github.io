@@ -75,7 +75,7 @@ function selLabels() {
 function canSubmit() {
   return S.shopeeOrderId.trim() && S.brand && S.model.trim() && S.color.trim() && totalUnits() > 0 && S.deadline;
 }
-function esc(s) { return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function esc(s) { return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
 async function rpc(name, payload) {
   const res = await fetch(`${SUPA_URL}/rest/v1/rpc/${name}`, {
     method: 'POST',

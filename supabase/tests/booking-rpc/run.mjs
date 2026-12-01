@@ -9,7 +9,7 @@ const repo = path.resolve(testDir, '../../..');
 const pgBin = 'D:/AI-Workspace/tools/pg17/pgsql/bin';
 const tempRoot = 'D:/AI-Workspace/runtime/cache/temp';
 const dataDir = await mkdtemp(path.join(tempRoot, 'kmo-pg17-'));
-const port = '54329';
+const port = process.env.KMO_PG_TEST_PORT ?? process.env.KMO_BOOKING_RPC_PORT ?? '54329';
 const psql = path.join(pgBin, 'psql.exe');
 const pgCtl = path.join(pgBin, 'pg_ctl.exe');
 const initdb = path.join(pgBin, 'initdb.exe');
@@ -172,6 +172,61 @@ async function compareBaseline(label, ignoreGenerateJobId = false) {
 async function migrateTwice(migration) {
   fileSql(migration); fileSql(migration);
   record('migration applies twice', true, 'two PostgreSQL 17 executions completed');
+}
+async function runShopConfigExecuteLockdown() {
+  phase = '[T1 shop-config] ';
+  const historicalSessionTtl = path.join(repo, 'supabase/migrations/20260815210000_configurable_session_ttl.sql');
+  const migration = path.join(repo, 'supabase/migrations/20261201080000_shop_config_rpc_execute_lockdown.sql');
+  // Use the latest function definition directly: the earlier migration's void
+  // return type cannot be replaced with boolean by CREATE OR REPLACE in PG17.
+  fileSql(historicalSessionTtl);
+  await migrateTwice(migration);
+
+  const anon = await asyncPsql("SET ROLE anon; SELECT public.update_shop_config_setting('ai_persona_prompt','anon-mutation');");
+  const authenticated = await asyncPsql("SET ROLE authenticated; SELECT public.update_shop_config_setting('ai_persona_prompt','authenticated-mutation');");
+  record('anon execute denied with SQLSTATE 42501', checkSqlstate(anon, '42501'), `sqlstate 42501=${checkSqlstate(anon, '42501')}`);
+  record('authenticated execute denied with SQLSTATE 42501', checkSqlstate(authenticated, '42501'), `sqlstate 42501=${checkSqlstate(authenticated, '42501')}`);
+
+  const acl = sql(`SELECT
+    NOT EXISTS (
+      SELECT 1 FROM pg_proc p,
+        aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      WHERE p.oid='public.update_shop_config_setting(text,text)'::regprocedure
+        AND a.grantee=0 AND a.privilege_type='EXECUTE'
+    )
+    AND NOT has_function_privilege('anon','public.update_shop_config_setting(text,text)','EXECUTE')
+    AND NOT has_function_privilege('authenticated','public.update_shop_config_setting(text,text)','EXECUTE')
+    AND has_function_privilege('service_role','public.update_shop_config_setting(text,text)','EXECUTE')
+    AND has_function_privilege('postgres','public.update_shop_config_setting(text,text)','EXECUTE');`);
+  record('PUBLIC has no EXECUTE; service_role and postgres retain it', acl === 't', `ACL assertion=${acl}`);
+
+  const service = await asyncPsql("SET ROLE service_role; SELECT public.update_shop_config_setting('ai_persona_prompt','service-role-marker');");
+  const stored = sql("SELECT value FROM public.system_settings WHERE key='ai_persona_prompt';");
+  record('service_role writes shop config through SECURITY DEFINER RPC', service.code === 0 && stored === 'service-role-marker', `call=${service.code === 0}, stored marker=${stored === 'service-role-marker'}`);
+
+  // Normalize checkout line endings before exact migration-text mutation checks.
+  const source = (await readFile(migration, 'utf8')).replace(/\r\n/g, '\n');
+  const revoke = 'REVOKE EXECUTE ON FUNCTION public.update_shop_config_setting(text, text)\n  FROM PUBLIC, anon, authenticated;';
+  if (!source.includes(revoke)) throw new Error('Cannot create T1 mutation: exact revoke statement not found');
+  const mutant = path.join(dataDir, 'T1-mutation-remove-revoke.sql');
+  await writeFile(mutant, source.replace(revoke, ''));
+  sql("GRANT EXECUTE ON FUNCTION public.update_shop_config_setting(text, text) TO PUBLIC, anon, authenticated, service_role;");
+  fileSql(mutant);
+  const mutantAnon = await asyncPsql("SET ROLE anon; SELECT public.update_shop_config_setting('ai_persona_prompt','mutation-marker');");
+  const mutantDenialCheck = checkSqlstate(mutantAnon, '42501');
+  record('mutation red: removing revoke breaks anon permission-denied assertion', !mutantDenialCheck && mutantAnon.code === 0,
+    `expected denied=false, mutant call succeeded=${mutantAnon.code === 0}`);
+
+  const grant = 'GRANT EXECUTE ON FUNCTION public.update_shop_config_setting(text, text)\n  TO service_role, postgres;';
+  if (!source.includes(grant)) throw new Error('Cannot create T1 mutation: exact grant statement not found');
+  const grantMutant = path.join(dataDir, 'T1-mutation-remove-service-grant.sql');
+  await writeFile(grantMutant, source.replace(grant, ''));
+  sql("REVOKE EXECUTE ON FUNCTION public.update_shop_config_setting(text, text) FROM service_role;");
+  fileSql(grantMutant);
+  const mutantService = await asyncPsql("SET ROLE service_role; SELECT public.update_shop_config_setting('ai_persona_prompt','mutation-marker');");
+  record('mutation red: removing service_role grant breaks proxy RPC assertion', checkSqlstate(mutantService, '42501'),
+    `expected denied=true, SQLSTATE 42501=${checkSqlstate(mutantService, '42501')}`);
+  phase = '';
 }
 function functionMetaMatches() {
   return sql(functionMetaSql()) === '1';
@@ -1568,6 +1623,8 @@ try {
   console.log(`POSTGRES ${version} port=${port} bind=127.0.0.1`);
   if (!version.startsWith('17.')) throw new Error(`Expected PostgreSQL 17; got ${version}`);
   await loadBaseline();
+  await runShopConfigExecuteLockdown();
+  phase = '';
   await snapshotBaseline();
   const migration = path.join(repo, 'supabase/migrations/20261116090000_booking_rpc_hardening.sql');
   await migrateTwice(migration);
@@ -1657,6 +1714,96 @@ try {
   await migrateTwice(followup);
   await migrateTwice(pickupMigration);
   record('T3, T3b and T3c reapply after complete rollback', sql("SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.booking_requests'::regclass AND conname='booking_requests_job_id_fkey') AND public.generate_job_id('line') LIKE 'KLI-%' AND position('c_max_pickup_horizon_days' in pg_get_functiondef('public.create_booking(jsonb,uuid)'::regprocedure))>0;") === 't');
+  // Exercise T3 notification migration against the baseline booking trigger using only local PG.
+  sql("CREATE SCHEMA vault; CREATE TABLE vault.decrypted_secrets(name text PRIMARY KEY, decrypted_secret text);");
+  const notifyMigration = path.join(repo, 'supabase/migrations/20261201090000_kmo_notify_and_schedule_guards.sql');
+  await migrateTwice(notifyMigration);
+  const firstClaim = sql("SELECT public.claim_kmo_schedule_run('daily-summary', date '2026-11-30');");
+  sql("SELECT public.release_kmo_schedule_run('daily-summary', date '2026-11-30');");
+  const retryClaim = sql("SELECT public.claim_kmo_schedule_run('daily-summary', date '2026-11-30');");
+  sql("SELECT public.release_kmo_schedule_run('daily-summary', date '2026-11-30');");
+  record('T3 failed schedule claim can be released for retry', firstClaim === 't' && retryClaim === 't', `first=${firstClaim}, retry=${retryClaim}`);
+  const notifySql = (await readFile(notifyMigration, 'utf8')).replaceAll('\r\n', '\n');
+  const headerExpr = "'x-kmo-notify-secret', v_secret";
+  for (const sourcePath of ['supabase/schedule_rpc.sql', 'supabase/remove_line_notify.sql']) {
+    const sourceSql = (await readFile(path.join(repo, sourcePath), 'utf8')).replaceAll('\r\n', '\n');
+    const sourceHasGuard = sourceSql.includes(headerExpr) && sourceSql.includes("where name = 'TELEGRAM_NOTIFY_SECRET'") && sourceSql.includes('TELEGRAM_NOTIFY_SECRET missing; order notification skipped');
+    record(`T3 legacy SQL ${sourcePath} retains authenticated notification source`, sourceHasGuard);
+    const sourceMutant = sourceSql.replace(headerExpr, "'X-Removed-Header', v_secret");
+    record(`mutation detected: removing header from ${sourcePath} fails source guard`, sourceHasGuard && !sourceMutant.includes(headerExpr));
+  }
+  const releaseExpr = 'DELETE FROM public.kmo_schedule_runs WHERE function_name = p_function_name AND run_date = p_run_date;';
+  if (!notifySql.includes(releaseExpr)) throw new Error('Could not construct schedule-claim release mutation');
+  const releaseMutantFile = path.join(dataDir, 'mutant-claim-release-migration.sql');
+  await writeFile(releaseMutantFile, notifySql.replace(releaseExpr, 'NULL;'));
+  fileSql(releaseMutantFile);
+  const claimBeforeReleaseMutant = sql("SELECT public.claim_kmo_schedule_run('daily-summary', date '2026-11-29');");
+  sql("SELECT public.release_kmo_schedule_run('daily-summary', date '2026-11-29');");
+  const claimAfterReleaseMutant = sql("SELECT public.claim_kmo_schedule_run('daily-summary', date '2026-11-29');");
+  record('mutation detected: removing claim release makes retry assertion red', claimBeforeReleaseMutant === 't' && claimAfterReleaseMutant === 'f', `first=${claimBeforeReleaseMutant}, expected retry=true; mutant retry=${claimAfterReleaseMutant}`);
+  fileSql(notifyMigration);
+  sql("INSERT INTO vault.decrypted_secrets VALUES ('TELEGRAM_NOTIFY_SECRET','local-test-secret');");
+  sql("TRUNCATE net._calls;");
+  const bookingWithSecret = await asyncPsql("INSERT INTO public.bookings(job_id, appointment_date, pickup_date) VALUES ('NOTIFY-HEADER-TEST', date '2026-11-16', date '2026-11-18');");
+  const queuedHeader = sql("SELECT coalesce(headers->>'x-kmo-notify-secret','') FROM net._calls ORDER BY id DESC LIMIT 1;");
+  const insertedWithSecret = sql("SELECT count(*) FROM public.bookings WHERE job_id='NOTIFY-HEADER-TEST';");
+  record('T3 booking insert queues Telegram request with Vault header', bookingWithSecret.code === 0 && insertedWithSecret === '1' && queuedHeader === 'local-test-secret', `insert=${bookingWithSecret.code}, queued=${queuedHeader === 'local-test-secret'}`);
+  // Mutate every trigger header; the booking assertion must turn red if its header disappears.
+  if (!notifySql.includes(headerExpr)) throw new Error('Could not construct booking-header mutation');
+  const notifyMutantFile = path.join(dataDir, 'mutant-notify-migration.sql');
+  await writeFile(notifyMutantFile, notifySql.replaceAll(headerExpr, "'X-Removed-Header', v_secret"));
+  fileSql(notifyMutantFile);
+  sql("TRUNCATE net._calls;");
+  const mutantInsert = await asyncPsql("INSERT INTO public.bookings(job_id, appointment_date, pickup_date) VALUES ('NOTIFY-HEADER-MUTANT', date '2026-11-16', date '2026-11-18');");
+  const mutantHeader = sql("SELECT count(*) FROM net._calls WHERE headers ? 'x-kmo-notify-secret';");
+  record('mutation detected: removing booking header fails header assertion', mutantInsert.code === 0 && mutantHeader === '0', `expected assertion red; requests_with_header=${mutantHeader}`);
+  fileSql(notifyMigration);
+  const warningMutations = [
+    {
+      label: 'booking',
+      expression: "RAISE WARNING 'TELEGRAM_NOTIFY_SECRET missing; booking notification skipped';",
+      insert: () => `SET client_min_messages=warning; INSERT INTO public.bookings(job_id, appointment_date, pickup_date) VALUES ('T3-WARNING-${randomUUID()}', date '2026-11-16', date '2026-11-18');`,
+    },
+    {
+      label: 'order',
+      expression: "RAISE WARNING 'TELEGRAM_NOTIFY_SECRET missing; order notification skipped';",
+      insert: () => `SET client_min_messages=warning; INSERT INTO public.orders(order_id, start_date, due_date) VALUES ('T3-WARNING-${randomUUID()}', date '2026-11-30', date '2026-12-02');`,
+    },
+    {
+      label: 'holiday',
+      expression: "RAISE WARNING 'TELEGRAM_NOTIFY_SECRET missing; holiday notification skipped';",
+      insert: () => `SET client_min_messages=warning; INSERT INTO public.holidays(date, reason) VALUES (date '2099-12-30', 'T3 warning mutation ${randomUUID()}');`,
+    },
+  ];
+  // The booking-rpc baseline intentionally loads only booking and holiday tables.
+  // Model the live order INSERT trigger with the minimum columns it reads.
+  sql(`CREATE TABLE public.orders (order_id text, start_date date, due_date date);
+    CREATE TRIGGER on_order_insert_telegram AFTER INSERT ON public.orders
+      FOR EACH ROW WHEN (NEW.order_id IS NOT NULL AND NEW.start_date IS NOT NULL AND NEW.due_date IS NOT NULL)
+      EXECUTE FUNCTION public.notify_telegram_order();`);
+  for (const mutation of warningMutations) {
+    if (!notifySql.includes(mutation.expression)) throw new Error(`Could not construct ${mutation.label} missing-secret warning mutation`);
+    const warningMutantFile = path.join(dataDir, `mutant-notify-${mutation.label}-warning.sql`);
+    await writeFile(warningMutantFile, notifySql.replace(mutation.expression, 'NULL;'));
+    fileSql(warningMutantFile);
+    const warningMutantInsert = await asyncPsql(mutation.insert());
+    const warningMutantDetected = warningMutantInsert.code === 0 && !/TELEGRAM_NOTIFY_SECRET missing/.test(warningMutantInsert.stderr);
+    record(`mutation detected: removing ${mutation.label} missing-secret warning fails warning assertion`, warningMutantDetected, `code=${warningMutantInsert.code}, expected warning absent under mutant; warning=${/TELEGRAM_NOTIFY_SECRET missing/.test(warningMutantInsert.stderr)}, error=${warningMutantInsert.stderr.replace(/\s+/g, ' ').slice(0, 180)}`);
+    fileSql(notifyMigration);
+  }
+  sql("DELETE FROM vault.decrypted_secrets WHERE name='TELEGRAM_NOTIFY_SECRET'; TRUNCATE net._calls;");
+  const bookingWithoutSecret = await asyncPsql("SET client_min_messages=warning; INSERT INTO public.bookings(job_id, appointment_date, pickup_date) VALUES ('NOTIFY-NO-SECRET', date '2026-11-16', date '2026-11-18');");
+  const noSecretQueue = sql("SELECT count(*) FROM net._calls;");
+  const insertedWithoutSecret = sql("SELECT count(*) FROM public.bookings WHERE job_id='NOTIFY-NO-SECRET';");
+  const bookingWarning = /TELEGRAM_NOTIFY_SECRET missing/.test(bookingWithoutSecret.stderr);
+  record('T3 booking insert without Vault secret warns, skips request, and succeeds', bookingWithoutSecret.code === 0 && bookingWarning && noSecretQueue === '0' && insertedWithoutSecret === '1', `insert=${bookingWithoutSecret.code}, warning=${bookingWarning}, queue=${noSecretQueue}`);
+  const noSecretOrderId = `T3-NO-SECRET-${randomUUID()}`;
+  const orderWithoutSecret = await asyncPsql(`SET client_min_messages=warning; INSERT INTO public.orders(order_id, start_date, due_date) VALUES ('${noSecretOrderId}', date '2026-11-30', date '2026-12-02');`);
+  const orderWarning = /TELEGRAM_NOTIFY_SECRET missing/.test(orderWithoutSecret.stderr);
+  record('T3 order trigger warns and preserves insert without Vault secret', orderWithoutSecret.code === 0 && orderWarning, `insert=${orderWithoutSecret.code}, warning=${orderWarning}, error=${orderWithoutSecret.stderr.replace(/\s+/g, ' ').slice(0, 180)}`);
+  const holidayWithoutSecret = await asyncPsql("SET client_min_messages=warning; INSERT INTO public.holidays(date, reason) VALUES (date '2099-12-31', 'T3 local test');");
+  const holidayWarning = /TELEGRAM_NOTIFY_SECRET missing/.test(holidayWithoutSecret.stderr);
+  record('T3 holiday trigger warns and preserves insert without Vault secret', holidayWithoutSecret.code === 0 && holidayWarning, `insert=${holidayWithoutSecret.code}, warning=${holidayWarning}`);
 } catch (error) {
   failed.push({ name: 'harness runtime', detail: error.message });
   console.error(`HARNESS ERROR ${error.stack ?? error}`);
@@ -1676,5 +1823,5 @@ try {
   }
 }
 console.log(`SUMMARY passed=${passed.length} failed=${failed.length}`);
-console.log(`RAW EVIDENCE\n${raw.join('\n\n')}`);
+if (process.env.KMO_PG_TEST_RAW === '1') console.log(`RAW EVIDENCE\n${raw.join('\n\n')}`);
 if (failed.length) process.exitCode = 1;

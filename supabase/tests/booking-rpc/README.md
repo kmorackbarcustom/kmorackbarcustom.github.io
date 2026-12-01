@@ -1,6 +1,6 @@
 # Booking RPC contract (T3)
 
-Run offline tests from the KMO repository root with `node supabase/tests/booking-rpc/run.mjs`. The runner uses the portable PostgreSQL 17 binaries at `D:/AI-Workspace/tools/pg17/pgsql/bin`, binds only to `127.0.0.1:54329`, loads the selected live-baseline blocks, creates local `anon` / `authenticated` / `service_role` roles and `net.http_post` stub, then stops and removes the temporary data directory. It never connects to Supabase.
+Run offline tests from the KMO repository root with `node supabase/tests/booking-rpc/run.mjs`. The runner uses the portable PostgreSQL 17 binaries at `D:/AI-Workspace/tools/pg17/pgsql/bin`, binds only to `127.0.0.1:54329` by default, and accepts `KMO_PG_TEST_PORT` to select an isolated lane port (`KMO_BOOKING_RPC_PORT` remains a legacy alias). It loads the selected live-baseline blocks, creates local `anon` / `authenticated` / `service_role` roles and `net.http_post` stub, then stops and removes the temporary data directory. It never connects to Supabase.
 
 ## RPCs
 

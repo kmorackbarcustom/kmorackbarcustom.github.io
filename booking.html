@@ -987,7 +987,8 @@
     }
 
     let selectedFiles = [];
-    let currentMonth = new Date();
+    const initialMonth = new Date();
+    let currentMonth = new Date(initialMonth.getFullYear(), initialMonth.getMonth(), 1);
     let selectedDate = null;
     let availabilityData = {};
     let calendarLoadFailed = false;
@@ -1156,13 +1157,19 @@
           labelText = isFullyClosed ? t('closed') : t(remaining === 1 ? 'availableSingle' : 'available', { count: remaining });
         }
 
-        cell.innerHTML = `
-          <div class="date-num">${day}</div>
-          ${labelText ? `
-            <div class="date-label">${labelText}</div>
-            <div class="date-dot"></div>
-          ` : ''}
-        `;
+        const number = document.createElement('div');
+        number.className = 'date-num';
+        number.textContent = String(day);
+        cell.appendChild(number);
+        if (labelText) {
+          const label = document.createElement('div');
+          label.className = 'date-label';
+          label.textContent = labelText;
+          cell.appendChild(label);
+          const dot = document.createElement('div');
+          dot.className = 'date-dot';
+          cell.appendChild(dot);
+        }
 
         if (!isPast && row && !row.is_closed && !isFullyClosed) {
           cell.onclick = () => selectDate(dateStr);
@@ -1184,7 +1191,7 @@
 
     // Change Month
     function changeMonth(delta) {
-      currentMonth.setMonth(currentMonth.getMonth() + delta);
+      currentMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + delta, 1);
       selectedDate = null;
       document.getElementById('appointDate').value = '';
       availabilityData = {};
@@ -1478,10 +1485,18 @@
         reader.onload = e => {
           const item = document.createElement('div');
           item.className = 'preview-item';
-          item.innerHTML = `
-            <img src="${e.target.result}" alt="${t('photoAlt', { index: index + 1 })}">
-            <button type="button" class="preview-remove" aria-label="${t('removePhoto')}" title="${t('removePhoto')}" onclick="removeImage(${index})">✕</button>
-          `;
+          const image = document.createElement('img');
+          image.src = e.target.result;
+          image.alt = t('photoAlt', { index: index + 1 });
+          const removeButton = document.createElement('button');
+          removeButton.type = 'button';
+          removeButton.className = 'preview-remove';
+          removeButton.dataset.removeIndex = String(index);
+          removeButton.setAttribute('aria-label', t('removePhoto'));
+          removeButton.title = t('removePhoto');
+          removeButton.textContent = '✕';
+          removeButton.addEventListener('click', () => removeImage(index));
+          item.append(image, removeButton);
           grid.appendChild(item);
         };
         reader.readAsDataURL(file);
