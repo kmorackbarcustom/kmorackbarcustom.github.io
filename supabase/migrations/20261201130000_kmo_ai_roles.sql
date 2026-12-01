@@ -1,222 +1,176 @@
--- Least-privilege database roles and audited AI write wrappers for KMO.
--- LOGIN roles are deliberately created without passwords. Set credentials separately.
-
+-- KMO least-privilege roles. The schema boundary blocks every current and future
+-- object in public without changing any function/table ACL there.
 DO $roles$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'kmo_summary_ro') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_summary_ro') THEN
     CREATE ROLE kmo_summary_ro LOGIN CONNECTION LIMIT 3;
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'kmo_assistant') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_assistant') THEN
     CREATE ROLE kmo_assistant LOGIN CONNECTION LIMIT 5;
   END IF;
-END
-$roles$;
-
+END $roles$;
 ALTER ROLE kmo_summary_ro CONNECTION LIMIT 3;
 ALTER ROLE kmo_assistant CONNECTION LIMIT 5;
-ALTER ROLE kmo_summary_ro SET default_transaction_read_only = on;
-ALTER ROLE kmo_summary_ro SET statement_timeout = '15s';
-ALTER ROLE kmo_summary_ro SET idle_in_transaction_session_timeout = '30s';
-ALTER ROLE kmo_assistant SET statement_timeout = '10s';
-ALTER ROLE kmo_assistant SET idle_in_transaction_session_timeout = '30s';
-
--- Remove inherited direct memberships if these role names existed before this migration.
-DO $memberships$
-DECLARE m record;
-BEGIN
-  FOR m IN
-    SELECT granted.rolname AS granted_role, member.rolname AS member_role
-    FROM pg_catalog.pg_auth_members am
-    JOIN pg_catalog.pg_roles granted ON granted.oid = am.roleid
-    JOIN pg_catalog.pg_roles member ON member.oid = am.member
-    WHERE member.rolname IN ('kmo_summary_ro', 'kmo_assistant')
-  LOOP
-    EXECUTE format('REVOKE %I FROM %I', m.granted_role, m.member_role);
-  END LOOP;
-END
-$memberships$;
-
-REVOKE CREATE ON SCHEMA public FROM kmo_summary_ro, kmo_assistant;
-
-DO $table_grants$
-DECLARE
-  t text;
-  col text;
-  summary_orders text[] := ARRAY['customer_name','brand','model','items','due_date','status','assigned_mechanic_username','priority','channel','shopee_order_id','created_at'];
-  summary_bookings text[] := ARRAY['customer_name','brand','model','product','appointment_date','pickup_date','production_status','assigned_mechanic_username','created_at'];
-  assistant_tables text[] := ARRAY['orders','bookings','customers','holidays','production_allocations','ai_followups'];
-BEGIN
-  FOREACH t IN ARRAY ARRAY['orders','bookings','customers','holidays','production_allocations','system_settings','shop_config','ai_followups'] LOOP
-    IF to_regclass(format('public.%I', t)) IS NULL THEN
-      RAISE NOTICE 'Skipping missing table public.%', t;
-      CONTINUE;
-    END IF;
-
-    EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM kmo_summary_ro, kmo_assistant', t);
-    EXECUTE format('DROP POLICY IF EXISTS kmo_summary_ro_select ON public.%I', t);
-    EXECUTE format('DROP POLICY IF EXISTS kmo_assistant_select ON public.%I', t);
-    IF t IN ('orders','bookings') THEN
-      IF t = 'orders' THEN
-        FOREACH col IN ARRAY summary_orders LOOP
-          IF EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t AND c.column_name=col) THEN
-            EXECUTE format('REVOKE ALL (%I) ON TABLE public.%I FROM kmo_summary_ro', col, t);
-          END IF;
-        END LOOP;
-      ELSE
-        FOREACH col IN ARRAY summary_bookings LOOP
-          IF EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t AND c.column_name=col) THEN
-            EXECUTE format('REVOKE ALL (%I) ON TABLE public.%I FROM kmo_summary_ro', col, t);
-          END IF;
-        END LOOP;
-      END IF;
-      IF t = 'orders' THEN
-        FOREACH col IN ARRAY summary_orders LOOP
-          IF EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t AND c.column_name=col) THEN
-            EXECUTE format('GRANT SELECT (%I) ON TABLE public.%I TO kmo_summary_ro', col, t);
-          ELSE
-            RAISE NOTICE 'Skipping missing column public.%.%', t, col;
-          END IF;
-        END LOOP;
-      ELSE
-        FOREACH col IN ARRAY summary_bookings LOOP
-          IF EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t AND c.column_name=col) THEN
-            EXECUTE format('GRANT SELECT (%I) ON TABLE public.%I TO kmo_summary_ro', col, t);
-          ELSE
-            RAISE NOTICE 'Skipping missing column public.%.%', t, col;
-          END IF;
-        END LOOP;
-      END IF;
-      EXECUTE format('CREATE POLICY kmo_summary_ro_select ON public.%I FOR SELECT TO kmo_summary_ro USING (true)', t);
-      EXECUTE format('CREATE POLICY kmo_assistant_select ON public.%I FOR SELECT TO kmo_assistant USING (true)', t);
-    END IF;
-
-    IF t = ANY(assistant_tables) THEN
-      EXECUTE format('GRANT SELECT ON TABLE public.%I TO kmo_assistant', t);
-      IF t NOT IN ('orders','bookings') THEN
-        EXECUTE format('CREATE POLICY kmo_assistant_select ON public.%I FOR SELECT TO kmo_assistant USING (true)', t);
-      END IF;
-    END IF;
-  END LOOP;
-END
-$table_grants$;
+ALTER ROLE kmo_summary_ro SET default_transaction_read_only=on;
+ALTER ROLE kmo_summary_ro SET statement_timeout='15s';
+ALTER ROLE kmo_summary_ro SET idle_in_transaction_session_timeout='30s';
+ALTER ROLE kmo_assistant SET statement_timeout='10s';
+ALTER ROLE kmo_assistant SET idle_in_transaction_session_timeout='30s';
 
 CREATE SCHEMA IF NOT EXISTS kmo_ai AUTHORIZATION postgres;
 ALTER SCHEMA kmo_ai OWNER TO postgres;
 REVOKE ALL ON SCHEMA kmo_ai FROM PUBLIC;
-REVOKE CREATE ON SCHEMA kmo_ai FROM kmo_summary_ro, kmo_assistant;
-GRANT USAGE ON SCHEMA kmo_ai TO kmo_assistant;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA kmo_ai REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+REVOKE CREATE ON SCHEMA kmo_ai FROM kmo_summary_ro,kmo_assistant;
+GRANT USAGE ON SCHEMA kmo_ai TO kmo_assistant,kmo_summary_ro;
 
-CREATE TABLE IF NOT EXISTS kmo_ai.legacy_public_exec (
-  fn text PRIMARY KEY,
-  changed_at timestamptz NOT NULL DEFAULT now()
-);
-ALTER TABLE kmo_ai.legacy_public_exec OWNER TO postgres;
-REVOKE ALL ON TABLE kmo_ai.legacy_public_exec FROM PUBLIC, kmo_summary_ro, kmo_assistant;
+CREATE TABLE IF NOT EXISTS kmo_ai.public_acl_snapshot(snapshot_id boolean PRIMARY KEY DEFAULT true CHECK(snapshot_id), owner_name text NOT NULL, acl aclitem[]);
+ALTER TABLE kmo_ai.public_acl_snapshot OWNER TO postgres;
+REVOKE ALL ON kmo_ai.public_acl_snapshot FROM PUBLIC,kmo_summary_ro,kmo_assistant;
+CREATE TABLE IF NOT EXISTS kmo_ai.public_usage_grants(role_name text PRIMARY KEY);
+ALTER TABLE kmo_ai.public_usage_grants OWNER TO postgres;
+REVOKE ALL ON kmo_ai.public_usage_grants FROM PUBLIC,kmo_summary_ro,kmo_assistant;
+INSERT INTO kmo_ai.public_acl_snapshot(snapshot_id,owner_name,acl)
+SELECT true,r.rolname,n.nspacl FROM pg_catalog.pg_namespace n JOIN pg_catalog.pg_roles r ON r.oid=n.nspowner WHERE n.nspname='public'
+ON CONFLICT(snapshot_id) DO NOTHING;
 
-CREATE OR REPLACE FUNCTION kmo_ai.write_audit(
-  p_action text, p_entity_type text, p_entity_id text, p_before jsonb,
-  p_after jsonb, p_actor text, p_meta jsonb
-) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp
-AS $function$
+-- Keep effective public.USAGE unchanged for current non-system roles, while new
+-- kmo roles and roles created later stay outside the schema until explicitly granted.
+DO $public_boundary$
+DECLARE r record; target_schema oid;
 BEGIN
-  INSERT INTO public.audit_logs (id, actor_id, actor_type, action, entity_type, entity_id, before, after, metadata)
-  VALUES (gen_random_uuid(), session_user, 'ai_assistant', p_action, p_entity_type, p_entity_id,
-          p_before, p_after, coalesce(p_meta, '{}'::jsonb) || jsonb_build_object('db_user', session_user, 'actor_claimed', p_actor));
-END
-$function$;
-REVOKE ALL ON FUNCTION kmo_ai.write_audit(text,text,text,jsonb,jsonb,text,jsonb) FROM PUBLIC, kmo_assistant;
+  SELECT oid INTO target_schema FROM pg_catalog.pg_namespace WHERE nspname='public';
+  FOR r IN
+    SELECT oid AS role_oid,rolname FROM pg_catalog.pg_roles
+    WHERE rolname NOT IN ('kmo_summary_ro','kmo_assistant') AND rolname !~ '^pg_'
+      AND has_schema_privilege(pg_roles.oid,'public','USAGE')
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM aclexplode(coalesce((SELECT nspacl FROM pg_catalog.pg_namespace WHERE oid=target_schema),
+                                         acldefault('n',(SELECT nspowner FROM pg_catalog.pg_namespace WHERE oid=target_schema)))) a
+      WHERE a.grantee=r.role_oid
+        AND a.privilege_type='USAGE'
+    ) THEN
+      INSERT INTO kmo_ai.public_usage_grants(role_name) VALUES(r.rolname) ON CONFLICT DO NOTHING;
+    END IF;
+  END LOOP;
+  REVOKE USAGE ON SCHEMA public FROM PUBLIC;
+  FOR r IN SELECT role_name FROM kmo_ai.public_usage_grants LOOP
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=r.role_name) THEN
+      EXECUTE format('GRANT USAGE ON SCHEMA public TO %I',r.role_name);
+    END IF;
+  END LOOP;
+END $public_boundary$;
+REVOKE USAGE,CREATE ON SCHEMA public FROM kmo_summary_ro,kmo_assistant;
 
-CREATE OR REPLACE FUNCTION kmo_ai.create_shopee_order(p_payload jsonb, p_actor text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp
-AS $function$
+-- Simple views owned by postgres are the only public data path for the AI roles.
+DO $views$
+DECLARE t text; selected_cols text; cols text[] := ARRAY['orders','bookings','customers','holidays','production_allocations','ai_followups'];
+BEGIN
+  IF to_regclass('public.orders') IS NOT NULL THEN
+    SELECT string_agg(format('%I',c),',' ORDER BY ord) INTO selected_cols
+    FROM unnest(ARRAY['customer_name','brand','model','items','due_date','status','assigned_mechanic_username','priority','channel','shopee_order_id','created_at']) WITH ORDINALITY u(c,ord)
+    WHERE EXISTS (SELECT 1 FROM information_schema.columns x WHERE x.table_schema='public' AND x.table_name='orders' AND x.column_name=c);
+    IF selected_cols IS NOT NULL THEN
+      EXECUTE format('CREATE OR REPLACE VIEW kmo_ai.orders_summary AS SELECT %s FROM public.orders',selected_cols);
+      ALTER VIEW kmo_ai.orders_summary OWNER TO postgres;
+    ELSE RAISE NOTICE 'Skipping public.orders_summary because no approved columns exist'; END IF;
+  END IF;
+  IF to_regclass('public.bookings') IS NOT NULL THEN
+    SELECT string_agg(format('%I',c),',' ORDER BY ord) INTO selected_cols
+    FROM unnest(ARRAY['customer_name','brand','model','product','appointment_date','pickup_date','production_status','assigned_mechanic_username','created_at']) WITH ORDINALITY u(c,ord)
+    WHERE EXISTS (SELECT 1 FROM information_schema.columns x WHERE x.table_schema='public' AND x.table_name='bookings' AND x.column_name=c);
+    IF selected_cols IS NOT NULL THEN
+      EXECUTE format('CREATE OR REPLACE VIEW kmo_ai.bookings_summary AS SELECT %s FROM public.bookings',selected_cols);
+      ALTER VIEW kmo_ai.bookings_summary OWNER TO postgres;
+    ELSE RAISE NOTICE 'Skipping public.bookings_summary because no approved columns exist'; END IF;
+  END IF;
+  FOREACH t IN ARRAY cols LOOP
+    IF to_regclass(format('public.%I',t)) IS NULL THEN
+      RAISE NOTICE 'Skipping missing public.%',t;
+      CONTINUE;
+    END IF;
+    EXECUTE format('CREATE OR REPLACE VIEW kmo_ai.%I AS SELECT * FROM public.%I',t,t);
+    EXECUTE format('ALTER VIEW kmo_ai.%I OWNER TO postgres',t);
+  END LOOP;
+END $views$;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM kmo_summary_ro,kmo_assistant;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM kmo_summary_ro,kmo_assistant;
+DO $view_grants$
+DECLARE t text;
+BEGIN
+  IF to_regclass('kmo_ai.orders_summary') IS NOT NULL THEN GRANT SELECT ON kmo_ai.orders_summary TO kmo_summary_ro,kmo_assistant; END IF;
+  IF to_regclass('kmo_ai.bookings_summary') IS NOT NULL THEN GRANT SELECT ON kmo_ai.bookings_summary TO kmo_summary_ro,kmo_assistant; END IF;
+  FOREACH t IN ARRAY ARRAY['orders','bookings','customers','holidays','production_allocations','ai_followups'] LOOP
+    IF to_regclass(format('kmo_ai.%I',t)) IS NOT NULL THEN EXECUTE format('GRANT SELECT ON kmo_ai.%I TO kmo_assistant',t); END IF;
+  END LOOP;
+END $view_grants$;
+
+CREATE OR REPLACE FUNCTION kmo_ai.write_audit(p_action text,p_entity_type text,p_entity_id text,p_before jsonb,p_after jsonb,p_actor text,p_meta jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $fn$
+BEGIN
+  INSERT INTO public.audit_logs(id,actor_id,actor_type,action,entity_type,entity_id,before,after,metadata)
+  VALUES(gen_random_uuid(),session_user,'ai_assistant',p_action,p_entity_type,p_entity_id,p_before,p_after,
+    coalesce(p_meta,'{}'::jsonb)||jsonb_build_object('db_user',session_user,'actor_claimed',p_actor));
+END $fn$;
+ALTER FUNCTION kmo_ai.write_audit(text,text,text,jsonb,jsonb,text,jsonb) OWNER TO postgres;
+REVOKE ALL ON FUNCTION kmo_ai.write_audit(text,text,text,jsonb,jsonb,text,jsonb) FROM PUBLIC,kmo_assistant;
+
+CREATE OR REPLACE FUNCTION kmo_ai.create_shopee_order(p_payload jsonb,p_actor text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $fn$
 DECLARE v_result jsonb;
 BEGIN
-  IF nullif(btrim(p_actor), '') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
-  v_result := public.create_shopee_order(p_payload);
+  IF nullif(btrim(p_actor),'') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
+  IF length(p_actor)>200 THEN RAISE EXCEPTION 'KMO_AI_ACTOR_INVALID'; END IF;
+  v_result:=public.create_shopee_order(p_payload);
   PERFORM kmo_ai.write_audit('create_shopee_order','order',v_result->>'id',NULL,v_result,p_actor,NULL);
   RETURN v_result;
-END
-$function$;
-
-CREATE OR REPLACE FUNCTION kmo_ai.create_customer_order(p_payload jsonb, p_actor text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp
-AS $function$
+END $fn$;
+CREATE OR REPLACE FUNCTION kmo_ai.create_customer_order(p_payload jsonb,p_actor text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $fn$
 DECLARE v_result jsonb;
 BEGIN
-  IF nullif(btrim(p_actor), '') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
-  v_result := public.create_customer_order(p_payload);
+  IF nullif(btrim(p_actor),'') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
+  IF length(p_actor)>200 THEN RAISE EXCEPTION 'KMO_AI_ACTOR_INVALID'; END IF;
+  v_result:=public.create_customer_order(p_payload);
   PERFORM kmo_ai.write_audit('create_customer_order','order',v_result->>'id',NULL,v_result,p_actor,NULL);
   RETURN v_result;
-END
-$function$;
-
-CREATE OR REPLACE FUNCTION kmo_ai.update_order_status(p_order_id uuid, p_status text, p_actor text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp
-AS $function$
+END $fn$;
+CREATE OR REPLACE FUNCTION kmo_ai.update_order_status(p_order_id uuid,p_status text,p_actor text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $fn$
 DECLARE v_before jsonb; v_result jsonb;
 BEGIN
-  IF nullif(btrim(p_actor), '') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
-  SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id;
-  v_result := public.update_order_status(p_order_id,p_status);
+  IF nullif(btrim(p_actor),'') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
+  IF length(p_actor)>200 THEN RAISE EXCEPTION 'KMO_AI_ACTOR_INVALID'; END IF;
+  SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id FOR UPDATE;
+  v_result:=public.update_order_status(p_order_id,p_status);
   PERFORM kmo_ai.write_audit('update_order_status','order',p_order_id::text,v_before,v_result,p_actor,NULL);
   RETURN v_result;
-END
-$function$;
-
-CREATE OR REPLACE FUNCTION kmo_ai.update_shopee_deadline(p_order_id uuid, p_deadline date, p_actor text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp
-AS $function$
+END $fn$;
+CREATE OR REPLACE FUNCTION kmo_ai.update_shopee_deadline(p_order_id uuid,p_deadline date,p_actor text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $fn$
 DECLARE v_before jsonb; v_result jsonb;
 BEGIN
-  IF nullif(btrim(p_actor), '') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
-  SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id;
-  v_result := public.update_shopee_deadline(p_order_id,p_deadline);
+  IF nullif(btrim(p_actor),'') IS NULL THEN RAISE EXCEPTION 'KMO_AI_ACTOR_REQUIRED'; END IF;
+  IF length(p_actor)>200 THEN RAISE EXCEPTION 'KMO_AI_ACTOR_INVALID'; END IF;
+  SELECT to_jsonb(o) INTO v_before FROM public.orders o WHERE o.id=p_order_id FOR UPDATE;
+  v_result:=public.update_shopee_deadline(p_order_id,p_deadline);
   PERFORM kmo_ai.write_audit('update_shopee_deadline','order',p_order_id::text,v_before,v_result,p_actor,NULL);
   RETURN v_result;
-END
-$function$;
-
-CREATE OR REPLACE FUNCTION kmo_ai.get_schedule_health()
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp
-AS $function$ BEGIN RETURN public.get_schedule_health(); END $function$;
-
-CREATE OR REPLACE FUNCTION kmo_ai.get_upcoming_queue_density(from_date date, days integer DEFAULT 7)
-RETURNS TABLE(work_date date, units numeric, is_over_capacity boolean)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp
-AS $function$ BEGIN RETURN QUERY SELECT * FROM public.get_upcoming_queue_density(from_date, days); END $function$;
-
--- ฟังก์ชันคิวของ T3 เพิ่ม wrapper ใน kmo_ai ด้วยรูปแบบเดียวกัน แล้ว GRANT EXECUTE ให้ kmo_assistant + เรียก kmo_ai.write_audit
+END $fn$;
+CREATE OR REPLACE FUNCTION kmo_ai.get_schedule_health() RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $fn$ BEGIN RETURN public.get_schedule_health(); END $fn$;
+CREATE OR REPLACE FUNCTION kmo_ai.get_upcoming_queue_density(from_date date,days integer DEFAULT 7)
+RETURNS TABLE(work_date date,units numeric,is_over_capacity boolean)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $fn$
+BEGIN RETURN QUERY SELECT * FROM public.get_upcoming_queue_density(from_date,days); END $fn$;
+ALTER FUNCTION kmo_ai.create_shopee_order(jsonb,text) OWNER TO postgres;
+ALTER FUNCTION kmo_ai.create_customer_order(jsonb,text) OWNER TO postgres;
+ALTER FUNCTION kmo_ai.update_order_status(uuid,text,text) OWNER TO postgres;
+ALTER FUNCTION kmo_ai.update_shopee_deadline(uuid,date,text) OWNER TO postgres;
+ALTER FUNCTION kmo_ai.get_schedule_health() OWNER TO postgres;
+ALTER FUNCTION kmo_ai.get_upcoming_queue_density(date,integer) OWNER TO postgres;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA kmo_ai FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION kmo_ai.create_shopee_order(jsonb,text), kmo_ai.create_customer_order(jsonb,text),
-  kmo_ai.update_order_status(uuid,text,text), kmo_ai.update_shopee_deadline(uuid,date,text),
-  kmo_ai.get_schedule_health(), kmo_ai.get_upcoming_queue_density(date,integer) TO kmo_assistant;
-
-DO $legacy_acl$
-DECLARE f record; r record;
-BEGIN
-  FOR f IN
-    SELECT p.oid, p.oid::regprocedure::text AS fn
-    FROM pg_catalog.pg_proc p
-    JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-    WHERE n.nspname='public'
-      AND EXISTS (
-        SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f',p.proowner))) a
-        WHERE a.grantee=0 AND a.privilege_type='EXECUTE'
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM pg_catalog.pg_depend d
-        WHERE d.classid='pg_catalog.pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e'
-      )
-  LOOP
-    INSERT INTO kmo_ai.legacy_public_exec(fn) VALUES (f.fn) ON CONFLICT (fn) DO NOTHING;
-    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f.oid::regprocedure);
-    FOR r IN SELECT rolname FROM pg_catalog.pg_roles
-      WHERE rolname NOT IN ('kmo_summary_ro','kmo_assistant') AND rolname !~ '^pg_'
-    LOOP
-      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', f.oid::regprocedure, r.rolname);
-    END LOOP;
-  END LOOP;
-END
-$legacy_acl$;
+GRANT EXECUTE ON FUNCTION kmo_ai.create_shopee_order(jsonb,text),kmo_ai.create_customer_order(jsonb,text),kmo_ai.update_order_status(uuid,text,text),kmo_ai.update_shopee_deadline(uuid,date,text),kmo_ai.get_schedule_health(),kmo_ai.get_upcoming_queue_density(date,integer) TO kmo_assistant;
+COMMENT ON SCHEMA kmo_ai IS 'T3 queue wrappers must revoke PUBLIC EXECUTE in their own DDL and grant only intended wrappers to kmo_assistant; call kmo_ai.write_audit for writes.';
+ALTER ROLE kmo_summary_ro SET search_path='kmo_ai, pg_catalog';
+ALTER ROLE kmo_assistant SET search_path='kmo_ai, pg_catalog';

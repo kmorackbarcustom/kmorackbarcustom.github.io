@@ -1,6 +1,8 @@
+SET ROLE migrator;
 CREATE SCHEMA extensions;
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 CREATE SCHEMA test_support;
+GRANT USAGE ON SCHEMA test_support TO postgres;
 CREATE TABLE public.orders (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_name text, contact text, phone text,
   brand text, model text, items jsonb, due_date date, status text, assigned_mechanic_username text,
@@ -26,6 +28,7 @@ CREATE TABLE public.audit_logs (
 CREATE TABLE public.line_inbox_messages (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), message text, token text);
 CREATE TABLE test_support.audit_switch (fail boolean NOT NULL DEFAULT false);
 INSERT INTO test_support.audit_switch VALUES(false);
+GRANT SELECT ON test_support.audit_switch TO postgres;
 CREATE FUNCTION test_support.fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF (SELECT fail FROM test_support.audit_switch) THEN RAISE EXCEPTION 'TEST_AUDIT_FAILURE'; END IF;
@@ -103,11 +106,11 @@ CREATE TABLE public._t2_missing_marker (x integer);
 DROP TABLE public._t2_missing_marker;
 CREATE ROLE anon LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE authenticated LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-CREATE ROLE service_role LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS;
-CREATE ROLE supabase_admin LOGIN SUPERUSER;
+CREATE ROLE supabase_admin LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
 CREATE ROLE supabase_auth_admin LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
 CREATE ROLE legacy_custom LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE ROLE authenticator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
 GRANT USAGE ON SCHEMA public TO anon,authenticated,service_role,supabase_admin,supabase_auth_admin,legacy_custom;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon,authenticated,service_role,supabase_admin,supabase_auth_admin,legacy_custom;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon,authenticated,service_role,supabase_admin,supabase_auth_admin,legacy_custom,postgres;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO PUBLIC;
 REVOKE UPDATE,DELETE ON public.audit_logs FROM anon,authenticated,service_role;
