@@ -18,7 +18,7 @@ import {
   issueStaffSessionToken,
   staffIpFingerprint,
   staffPasscodeMatches,
-  staffSessionTokenMatches,
+  staffSessionTokenMatchesAny,
 } from "../_shared/staff-auth.ts";
 import { createAuditLog } from "../_shared/vendor/audit-log/core/index.ts";
 
@@ -556,13 +556,35 @@ serve(async (req) => {
     const suppliedSession = req.headers.get("x-staff-session");
     let sessionToIssue: string | null = null;
     if (suppliedSession) {
-      if (
-        !await staffSessionTokenMatches(
-          suppliedSession,
-          sessionSecret,
-          staffPasscode,
-        )
-      ) {
+      let verifierHash = "";
+      if (suppliedSession.startsWith("v2.")) {
+        const { data: verifierData, error: verifierError } = await supabase
+          .from("system_settings")
+          .select("value")
+          .eq("key", "staff_passcode_verifier")
+          .maybeSingle();
+        const verifierValue = verifierData?.value;
+        try {
+          const verifier = typeof verifierValue === "string"
+            ? JSON.parse(verifierValue)
+            : null;
+          if (
+            verifier?.algorithm === "pbkdf2-sha256" &&
+            typeof verifier.hashHex === "string" &&
+            /^[0-9a-f]{64}$/i.test(verifier.hashHex)
+          ) verifierHash = verifier.hashHex;
+        } catch {
+          verifierHash = "";
+        }
+        if (verifierError) verifierHash = "";
+      }
+      const sessionValid = await staffSessionTokenMatchesAny(
+        suppliedSession,
+        sessionSecret,
+        staffPasscode,
+        verifierHash,
+      );
+      if (!sessionValid) {
         return jsonResponse({ ok: false, error: "staff_session_expired" }, 401);
       }
     } else {
