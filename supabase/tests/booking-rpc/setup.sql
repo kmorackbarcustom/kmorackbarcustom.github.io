@@ -8,6 +8,13 @@ CREATE SCHEMA IF NOT EXISTS net;
 CREATE TABLE net._calls(id bigserial PRIMARY KEY, url text, headers jsonb, body jsonb);
 CREATE TABLE net._config(fail boolean NOT NULL DEFAULT false);
 INSERT INTO net._config(fail) VALUES(false);
+CREATE TABLE public.system_settings(
+  key text PRIMARY KEY,
+  value text,
+  description text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+REVOKE ALL ON TABLE public.system_settings FROM anon, authenticated, service_role;
 CREATE OR REPLACE FUNCTION net.http_post(url text, headers jsonb, body jsonb)
 RETURNS bigint LANGUAGE plpgsql AS $stub$
 DECLARE v_id bigint;
