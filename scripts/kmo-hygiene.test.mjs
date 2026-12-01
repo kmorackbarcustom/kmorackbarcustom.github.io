@@ -46,11 +46,21 @@ function requireText(file) {
   return data.toString('utf8');
 }
 
-const base = git(['show', `HEAD:${contextPath}`]);
-assert.equal(base.status, 0, 'base context must be readable from Git without printing it');
-const oldContext = base.stdout;
-const approvedLine = oldContext.split(/\r?\n/)[44];
-const credential = approvedLine.match(/kmo\d+/i)?.[0];
+const history = git(['log', '--format=%H', '--', contextPath]);
+assert.equal(history.status, 0, 'context history must be readable from Git without printing file contents');
+let approvedLine;
+let credential;
+for (const commit of history.stdout.trim().split(/\r?\n/).filter(Boolean)) {
+  const prior = git(['show', `${commit}:${contextPath}`]);
+  if (prior.status !== 0) continue;
+  const candidate = prior.stdout.split(/\r?\n/)[44];
+  const candidateCredential = candidate.match(/kmo\d+/i)?.[0];
+  if (candidateCredential) {
+    approvedLine = candidate;
+    credential = candidateCredential;
+    break;
+  }
+}
 assert.ok(credential, 'the approved source line must contain the expected credential form');
 
 const currentFiles = trackedTextFiles();
@@ -66,8 +76,17 @@ assert.deepEqual(trackedCredentialHits(simulatedRevert, credential), [`${context
 const temp = await mkdtemp(path.join(os.tmpdir(), 'kmo-env-ignore-'));
 try {
   const currentIgnore = await readFile(path.join(repoRoot, '.gitignore'), 'utf8');
-  const baseIgnore = git(['show', 'HEAD:.gitignore']);
-  assert.equal(baseIgnore.status, 0, 'base ignore file must be readable from Git');
+  const ignoreHistory = git(['log', '--format=%H', '--', '.gitignore']);
+  assert.equal(ignoreHistory.status, 0, 'ignore history must be readable from Git');
+  let previousIgnore;
+  for (const commit of ignoreHistory.stdout.trim().split(/\r?\n/).filter(Boolean)) {
+    const candidate = git(['show', `${commit}:.gitignore`]);
+    if (candidate.status === 0 && !candidate.stdout.split(/\r?\n/).some((line) => line.trim() === '.' + 'env*')) {
+      previousIgnore = candidate.stdout;
+      break;
+    }
+  }
+  assert.ok(previousIgnore !== undefined, 'a pre-change ignore file must be available for mutation');
   git(['init', '-q'], temp);
   await writeFile(path.join(temp, '.gitignore'), currentIgnore);
   for (const rel of ['bk01-pilot/.env.local', '.env', '.env.production', '.env.example', 'sample.env.example']) {
@@ -80,7 +99,7 @@ try {
   for (const rel of ['.env.example', 'sample.env.example']) assert.equal(ignored(rel), false, `${rel} must remain trackable`);
 
   // Mutate the actual test repository's ignore rule to the pre-change version.
-  await writeFile(path.join(temp, '.gitignore'), baseIgnore.stdout);
+  await writeFile(path.join(temp, '.gitignore'), previousIgnore);
   assert.equal(ignored('bk01-pilot/.env.local'), false, 'reverting the .env* rule must make the ignore check fail');
 } finally {
   await rm(temp, { recursive: true, force: true });
