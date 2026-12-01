@@ -17,7 +17,7 @@
 1. สมัครใช้งาน [Supabase](https://supabase.com/) และสร้าง Project ใหม่
 2. ไปที่เมนู **SQL Editor** และ Copy โค้ดจากไฟล์ `sql/setup.sql` ไปรันเพื่อสร้าง Table และ Storage Bucket
 3. ไปที่เมนู **Project Settings > API** เพื่อเอา `Project URL` และ `anon key`
-4. ตาราง `vehicle_intake_forms` เปิด RLS และไม่มี policy ให้ `anon` หรือ `authenticated`; bucket `vehicle-intake-images` เป็น private. หน้าเว็บใช้ publishable/anon key สำหรับระบุโปรเจกต์ และส่งการอ่าน/เพิ่ม/แก้/ลบข้อมูลกับรูปผ่าน `internal-proxy` พร้อม staff session เท่านั้น
+4. ตาราง `vehicle_intake_forms` เปิด RLS และ setup จะลบทุก policy ที่ให้ `anon` หรือ `public` เข้าถึง; bucket `vehicle-intake-images` เป็น private. Policy ของ `authenticated`/`service_role` ที่มีอยู่จะคงไว้ หน้าเว็บใช้ publishable/anon key สำหรับระบุโปรเจกต์ และส่งการอ่าน/เพิ่ม/แก้/ลบข้อมูลกับรูปผ่าน `internal-proxy` พร้อม staff session เท่านั้น
 5. ตั้งค่า `internal-proxy` และ staff passcode verifier ตามคู่มือการ deploy ฝั่ง server ก่อนเปิดหน้าเว็บ พนักงานยืนยันตัวตนผ่านหน้ารับรถ แล้วระบบใช้ staff session; ห้ามเปิด policy anon หรือเปลี่ยน bucket เป็น public เพื่อแก้ปัญหาการเข้าใช้งาน
 
 ### 2. ตั้งค่าโปรเจกต์ (Configuration)

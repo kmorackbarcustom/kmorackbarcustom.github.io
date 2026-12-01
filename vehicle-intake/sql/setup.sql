@@ -33,20 +33,75 @@ CREATE INDEX IF NOT EXISTS idx_license_plate ON vehicle_intake_forms(license_pla
 CREATE INDEX IF NOT EXISTS idx_customer_phone ON vehicle_intake_forms(customer_phone);
 CREATE INDEX IF NOT EXISTS idx_intake_date ON vehicle_intake_forms(intake_date);
 
--- Staff access is handled by internal-proxy. Keep the table private to anon/authenticated.
+-- Staff access is handled by internal-proxy. Remove anon/public table access below.
 ALTER TABLE vehicle_intake_forms ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Allow anon select intake forms" ON vehicle_intake_forms;
-DROP POLICY IF EXISTS "Allow anon insert intake forms" ON vehicle_intake_forms;
-DROP POLICY IF EXISTS "Allow anon delete intake forms" ON vehicle_intake_forms;
 
 -- Storage Bucket: vehicle-intake-images
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('vehicle-intake-images', 'vehicle-intake-images', false)
 ON CONFLICT (id) DO UPDATE SET public = false;
 
--- Remove only the legacy policies for this bucket. Other buckets' policies are untouched.
-DROP POLICY IF EXISTS "Allow anon read vehicle images" ON storage.objects;
-DROP POLICY IF EXISTS "Allow anon upload vehicle images" ON storage.objects;
-DROP POLICY IF EXISTS "Allow anon delete vehicle images" ON storage.objects;
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+
+-- Remove policies by role and target, not by a fixed policy name.
+DO $$
+DECLARE
+  p record;
+  policy_roles text[];
+  policy_expression text;
+BEGIN
+  FOR p IN
+    SELECT schemaname, tablename, policyname, roles
+    FROM pg_policies
+    WHERE (schemaname = 'public' AND tablename = 'vehicle_intake_forms')
+       OR (schemaname = 'storage' AND tablename = 'objects')
+  LOOP
+    policy_roles := p.roles::text[];
+
+    IF p.schemaname = 'public' THEN
+      IF 'anon' = ANY(policy_roles) OR 'public' = ANY(policy_roles) THEN
+        IF 'authenticated' = ANY(policy_roles) OR 'service_role' = ANY(policy_roles) THEN
+          RAISE NOTICE 'Dropping mixed-role vehicle intake policy %.%: % (roles=%)',
+            p.schemaname, p.tablename, p.policyname, policy_roles;
+        END IF;
+        EXECUTE format('DROP POLICY %I ON %I.%I', p.policyname, p.schemaname, p.tablename);
+      END IF;
+    ELSE
+      SELECT concat_ws(' ', qual, with_check)
+      INTO policy_expression
+      FROM pg_policies
+      WHERE schemaname = p.schemaname AND tablename = p.tablename AND policyname = p.policyname;
+
+      IF ('anon' = ANY(policy_roles) OR 'public' = ANY(policy_roles)) THEN
+        IF position('vehicle-intake-images' IN coalesce(policy_expression, '')) > 0 THEN
+          IF 'authenticated' = ANY(policy_roles) OR 'service_role' = ANY(policy_roles) THEN
+            RAISE NOTICE 'Dropping mixed-role vehicle storage policy %.%: % (roles=%)',
+              p.schemaname, p.tablename, p.policyname, policy_roles;
+          END IF;
+          EXECUTE format('DROP POLICY %I ON %I.%I', p.policyname, p.schemaname, p.tablename);
+        ELSE
+          RAISE NOTICE 'Leaving generic/unrelated anon/public storage policy %.%: % (roles=%)',
+            p.schemaname, p.tablename, p.policyname, policy_roles;
+        END IF;
+      END IF;
+    END IF;
+  END LOOP;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'vehicle_intake_forms'
+      AND ('anon' = ANY(roles::text[]) OR 'public' = ANY(roles::text[]))
+  ) THEN
+    RAISE EXCEPTION 'vehicle_intake_forms still has anon/public policies after lockdown';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'storage' AND tablename = 'objects'
+      AND ('anon' = ANY(roles::text[]) OR 'public' = ANY(roles::text[]))
+      AND position('vehicle-intake-images' IN concat_ws(' ', qual, with_check)) > 0
+  ) THEN
+    RAISE EXCEPTION 'vehicle-intake-images still has anon/public storage policies after lockdown';
+  END IF;
+END
+$$;
