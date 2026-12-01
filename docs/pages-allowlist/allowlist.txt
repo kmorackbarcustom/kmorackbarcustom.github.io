@@ -11,6 +11,7 @@ bookingdashboard.html
 calendar.html
 kmo-booking-api.js
 payment.jpg
+staff-auth.js
 vehicle-intake/assets/logo.jpg
 vehicle-intake/history.html
 vehicle-intake/index.html
