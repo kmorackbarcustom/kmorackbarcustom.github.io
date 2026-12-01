@@ -1,4 +1,5 @@
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 CREATE SCHEMA test_support;
 CREATE TABLE public.orders (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_name text, contact text, phone text,
@@ -80,6 +81,18 @@ CREATE FUNCTION public.generate_job_id(p_platform text) RETURNS text
 LANGUAGE sql SECURITY DEFINER SET search_path=public,pg_temp AS $$ SELECT 'TEST-'||p_platform $$;
 CREATE FUNCTION public.get_schedule_health() RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path=public,pg_temp AS $$ SELECT '[]'::jsonb $$;
+-- Deliberately PUBLIC-executable SECURITY DEFINER fixtures model functions
+-- created outside migrations. They must be included by the R1/R2 ACL sweep.
+CREATE FUNCTION public.update_shop_config_setting(p_key text,p_value text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+BEGIN INSERT INTO public.system_settings(key,value) VALUES(p_key,to_jsonb(p_value))
+  ON CONFLICT(key) DO UPDATE SET value=excluded.value; END $$;
+CREATE FUNCTION public.fixture_write_orders() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+BEGIN INSERT INTO public.orders(customer_name) VALUES('public-definer-fixture'); END $$;
+CREATE FUNCTION public.fixture_write_settings() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+BEGIN INSERT INTO public.system_settings(key,value) VALUES('fixture','true'::jsonb); END $$;
 CREATE FUNCTION public.get_upcoming_queue_density(from_date date, days integer DEFAULT 7)
 RETURNS TABLE(work_date date,units numeric,is_over_capacity boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
@@ -91,7 +104,10 @@ DROP TABLE public._t2_missing_marker;
 CREATE ROLE anon LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE authenticated LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE service_role LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS;
-GRANT USAGE ON SCHEMA public TO anon,authenticated,service_role;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon,authenticated,service_role;
+CREATE ROLE supabase_admin LOGIN SUPERUSER;
+CREATE ROLE supabase_auth_admin LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE ROLE legacy_custom LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+GRANT USAGE ON SCHEMA public TO anon,authenticated,service_role,supabase_admin,supabase_auth_admin,legacy_custom;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon,authenticated,service_role,supabase_admin,supabase_auth_admin,legacy_custom;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO PUBLIC;
 REVOKE UPDATE,DELETE ON public.audit_logs FROM anon,authenticated,service_role;

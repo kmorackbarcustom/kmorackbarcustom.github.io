@@ -1,3 +1,17 @@
+-- Remove role-owned objects (including large objects), then their grants.
+DO $owned$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_assistant') THEN
+    EXECUTE 'REASSIGN OWNED BY kmo_assistant TO postgres';
+    EXECUTE 'DROP OWNED BY kmo_assistant';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_summary_ro') THEN
+    EXECUTE 'REASSIGN OWNED BY kmo_summary_ro TO postgres';
+    EXECUTE 'DROP OWNED BY kmo_summary_ro';
+  END IF;
+END
+$owned$;
+
 DO $policies$
 DECLARE t text;
 BEGIN
@@ -5,45 +19,32 @@ BEGIN
     IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
       EXECUTE format('DROP POLICY IF EXISTS kmo_summary_ro_select ON public.%I', t);
       EXECUTE format('DROP POLICY IF EXISTS kmo_assistant_select ON public.%I', t);
-      IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_summary_ro') THEN
-        EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM kmo_summary_ro', t);
-      END IF;
-      IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_assistant') THEN
-        EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM kmo_assistant', t);
-      END IF;
-      IF t = 'orders' THEN
-        IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_summary_ro') THEN
-          EXECUTE 'REVOKE ALL (customer_name,brand,model,items,due_date,status,assigned_mechanic_username,priority,channel,shopee_order_id,created_at) ON TABLE public.orders FROM kmo_summary_ro';
-        END IF;
-      ELSIF t = 'bookings' THEN
-        IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='kmo_summary_ro') THEN
-          EXECUTE 'REVOKE ALL (customer_name,brand,model,product,appointment_date,pickup_date,production_status,assigned_mechanic_username,created_at) ON TABLE public.bookings FROM kmo_summary_ro';
-        END IF;
-      END IF;
     END IF;
   END LOOP;
 END
 $policies$;
 
 DO $legacy_acl$
-DECLARE f regprocedure;
+DECLARE f record; fn regprocedure;
 BEGIN
-  FOREACH f IN ARRAY ARRAY[
-    to_regprocedure('public.create_shopee_order(jsonb)'),
-    to_regprocedure('public.create_customer_order(jsonb)'),
-    to_regprocedure('public.update_order_status(uuid,text)'),
-    to_regprocedure('public.update_shopee_deadline(uuid,date)'),
-    to_regprocedure('public.rebuild_production_schedule()'),
-    to_regprocedure('public.generate_job_id(text)')
-  ] LOOP
-    IF f IS NOT NULL THEN
-      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO PUBLIC', f);
-      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO anon, authenticated, service_role, postgres', f);
-    END IF;
-  END LOOP;
+  IF to_regclass('kmo_ai.legacy_public_exec') IS NOT NULL THEN
+    FOR f IN SELECT legacy.fn FROM kmo_ai.legacy_public_exec legacy LOOP
+      fn := to_regprocedure(f.fn);
+      IF fn IS NOT NULL THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO PUBLIC', fn);
+      END IF;
+    END LOOP;
+  END IF;
 END
 $legacy_acl$;
 
+DO $defaults$
+BEGIN
+  IF to_regnamespace('kmo_ai') IS NOT NULL THEN
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA kmo_ai GRANT EXECUTE ON FUNCTIONS TO PUBLIC';
+  END IF;
+END
+$defaults$;
 DROP SCHEMA IF EXISTS kmo_ai CASCADE;
 DROP ROLE IF EXISTS kmo_assistant;
 DROP ROLE IF EXISTS kmo_summary_ro;
