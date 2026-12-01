@@ -9,7 +9,7 @@ const repo = path.resolve(testDir, '../../..');
 const pgBin = 'D:/AI-Workspace/tools/pg17/pgsql/bin';
 const tempRoot = 'D:/AI-Workspace/runtime/cache/temp';
 const dataDir = await mkdtemp(path.join(tempRoot, 'kmo-pg17-'));
-const port = process.env.KMO_BOOKING_RPC_PORT ?? '54329';
+const port = process.env.KMO_PG_TEST_PORT ?? process.env.KMO_BOOKING_RPC_PORT ?? '54329';
 const psql = path.join(pgBin, 'psql.exe');
 const pgCtl = path.join(pgBin, 'pg_ctl.exe');
 const initdb = path.join(pgBin, 'initdb.exe');
@@ -176,7 +176,7 @@ async function migrateTwice(migration) {
 async function runShopConfigExecuteLockdown() {
   phase = '[T1 shop-config] ';
   const historicalSessionTtl = path.join(repo, 'supabase/migrations/20260815210000_configurable_session_ttl.sql');
-  const migration = path.join(repo, 'supabase/migrations/20261201090000_shop_config_rpc_execute_lockdown.sql');
+  const migration = path.join(repo, 'supabase/migrations/20261201080000_shop_config_rpc_execute_lockdown.sql');
   // Use the latest function definition directly: the earlier migration's void
   // return type cannot be replaced with boolean by CREATE OR REPLACE in PG17.
   fileSql(historicalSessionTtl);
@@ -204,7 +204,8 @@ async function runShopConfigExecuteLockdown() {
   const stored = sql("SELECT value FROM public.system_settings WHERE key='ai_persona_prompt';");
   record('service_role writes shop config through SECURITY DEFINER RPC', service.code === 0 && stored === 'service-role-marker', `call=${service.code === 0}, stored marker=${stored === 'service-role-marker'}`);
 
-  const source = await readFile(migration, 'utf8');
+  // Normalize checkout line endings before exact migration-text mutation checks.
+  const source = (await readFile(migration, 'utf8')).replace(/\r\n/g, '\n');
   const revoke = 'REVOKE EXECUTE ON FUNCTION public.update_shop_config_setting(text, text)\n  FROM PUBLIC, anon, authenticated;';
   if (!source.includes(revoke)) throw new Error('Cannot create T1 mutation: exact revoke statement not found');
   const mutant = path.join(dataDir, 'T1-mutation-remove-revoke.sql');
