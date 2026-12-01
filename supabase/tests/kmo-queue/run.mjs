@@ -23,7 +23,7 @@ const psql = (sql, allowFail = false) => {
   if (!allowFail && r.status !== 0) throw new Error(`psql failed:\n${r.stderr || r.stdout}`);
   return { status: r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 };
-const sqlFile = (path) => readFileSync(path, 'utf8');
+const sqlFile = (path) => readFileSync(path, 'utf8').split('\r\n').join('\n'); // autocrlf-safe
 const results = [];
 const record = (name, passed, detail = '') => results.push({ name, passed: Boolean(passed), detail: String(detail) });
 const check = (name, expression, detail = '') => {
