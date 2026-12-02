@@ -1,6 +1,6 @@
 # Mutation checks
 
-24/24 mutants made their mapped invariant fail.
+25/25 mutants made their mapped invariant fail.
 
 | Mutation | Result | Test evidence |
 |---|---|---|
@@ -20,6 +20,7 @@
 | normal pickup booking blocked at full production load | RED | test output=DO; f; ROLLBACK |
 | ready-stock pickup gets false capacity conflict | RED | test output={"ok": true, "changed_count": 0}; f; ROLLBACK |
 | frozen pickup uses stored null readiness | RED | test output={"ok": true, "changed_count": 0}; f; ROLLBACK |
+| partial Shopee collision checks capacity per original day | RED | test output={"ok": true, "changed_count": 3}; f; ROLLBACK |
 | customer block can restart inside old span | RED | test output={"ok": true, "changed_count": 2}; f; ROLLBACK |
 | closed pickup order booking accepted | RED | test output=DO; f; ROLLBACK |
 | disable freeze | RED | test output={"ok": true, "changed_count": 7}; f; ROLLBACK |

@@ -247,9 +247,13 @@ begin
    select min(work_date),max(work_date) into first_day,last_day from pg_temp.kmo_replan_original where order_id=rec.id;
    candidate:=first_day; changed:=false;
    if candidate is not null then
-     select coalesce(sum(greatest(0,cap-coalesce((select sum(pa.units) from public.production_allocations pa where pa.work_date=orig.work_date),0))),0)
-       into load from pg_temp.kmo_replan_original orig where orig.order_id=rec.id;
-     if exists(select 1 from pg_temp.kmo_replan_original orig where orig.order_id=rec.id and not public.kmo_queue_is_workday(orig.work_date)) or load<units then candidate:=null; end if;
+     if exists(
+       select 1 from pg_temp.kmo_replan_original orig
+        where orig.order_id=rec.id
+          and (orig.work_date<=public.kmo_today()
+            or not public.kmo_queue_is_workday(orig.work_date)
+            or greatest(0,cap-coalesce((select sum(pa.units) from public.production_allocations pa where pa.work_date=orig.work_date and pa.order_id<>rec.id),0))<orig.units)
+     ) then candidate:=null; end if;
    end if;
    if candidate is not null then
      -- Replace the old allocation amounts only after confirming the entire block still fits.

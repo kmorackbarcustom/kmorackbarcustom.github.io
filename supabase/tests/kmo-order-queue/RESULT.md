@@ -13,7 +13,7 @@ Replan output: {"ok": true, "changed_count": 4}
 
 ## Automated cases
 
-105/105 passed, 0 failed.
+107/107 passed, 0 failed.
 
 | Case | Result | Detail |
 |---|---|---|
@@ -46,6 +46,7 @@ Replan output: {"ok": true, "changed_count": 4}
 | Shopee lead time follows queue configuration | PASS |  |
 | customer position is retained across a closed Tuesday gap | PASS |  |
 | 1.25-unit customer block moves beyond its old last day | PASS |  |
+| partial Shopee collision moves the whole customer block and retains unrelated block | PASS |  |
 | customer does not retain a holiday allocation | PASS |  |
 | same order with allocation today is frozen | PASS |  |
 | all four completed/canceled statuses release future allocation | PASS |  |
@@ -56,7 +57,7 @@ Replan output: {"ok": true, "changed_count": 4}
 | Shopee wrapper returns legacy keys, ignores ready flag, and sets literal channel and priority | PASS |  |
 | replan is idempotent | PASS |  |
 | audit ignores updates with no field change | PASS |  |
-| definer audit trigger writes for orders updater without audit grant | PASS | [{"id":"6bc071bf-3788-4ccb-b153-0700b78e983c","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"status","old_value":null,"new_value":"pending","changed_at":"2026-12-02T22:04:15.281867+07:00","actor":"postgres","source":"form"}, {"id":"270379a4-907d-4148-8967-54a8402822b3","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"start_date","old_value":null,"new_value":"2026-12-09","changed_at":"2026-12-02T22:04:15.281867+07:00","actor":"postgres","source":"replan"}, {"id":"341f5b77-e004-43fe-b023-713da74adf5e","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"due_date","old_value":null,"new_value":"2026-12-12","changed_at":"2026-12-02T22:04:15.281867+07:00","actor":"postgres","source":"replan"}, {"id":"9773b862-8abe-41a0-b613-1638fe685fc8","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"ready_date","old_value":null,"new_value":"2026-12-12","changed_at":"2026-12-02T22:04:15.281867+07:00","actor":"postgres","source":"replan"}, {"id":"f025d1d0-cb4e-43fe-a090-2e51bfcbfc44","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"unit","old_value":null,"new_value":"1.0","changed_at":"2026-12-02T22:04:15.281867+07:00","actor":"postgres","source":"replan"}, {"id":"cf50f6c0-3c1a-4c69-98e5-d1f45c4e3eca","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"start_date","old_value":"2026-12-09","new_value":"2026-12-10","changed_at":"2026-12-02T22:04:15.570308+07:00","actor":"postgres","source":"replan"}, {"id":"440c5a02-b699-4053-9ec6-399d10114616","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"due_date","old_value":"2026-12-12","new_value":"2026-12-13","changed_at":"2026-12-02T22:04:15.570308+07:00","actor":"postgres","source":"replan"}, {"id":"8360f240-24e9-4469-a80a-1676e0ec29ba","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"ready_date","old_value":"2026-12-12","new_value":"2026-12-13","changed_at":"2026-12-02T22:04:15.570308+07:00","actor":"postgres","source":"replan"}, {"id":"fc0d1c08-e0f9-4937-98fa-920b32920021","order_id":"99cf5237-d7db-4221-b383-4703c92fc8d4","field":"status","old_value":"pending","new_value":"in_progress","changed_at":"2026-12-02T22:04:15.970833+07:00","actor":"postgres (limited_writer)","source":"unknown"}] |
+| definer audit trigger writes for orders updater without audit grant | PASS | [{"id":"a8086c94-501c-4418-9311-575f1c8dfaca","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"status","old_value":null,"new_value":"pending","changed_at":"2026-12-02T22:38:28.417544+07:00","actor":"postgres","source":"form"}, {"id":"326d3fde-9a50-444c-ab6e-42ef6107c7b4","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"start_date","old_value":null,"new_value":"2026-12-09","changed_at":"2026-12-02T22:38:28.417544+07:00","actor":"postgres","source":"replan"}, {"id":"09ea86b4-2e9e-49fb-9620-2ff018a2c549","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"due_date","old_value":null,"new_value":"2026-12-12","changed_at":"2026-12-02T22:38:28.417544+07:00","actor":"postgres","source":"replan"}, {"id":"c4bd476a-8920-405c-b8ad-e2d59bcbb5ed","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"ready_date","old_value":null,"new_value":"2026-12-12","changed_at":"2026-12-02T22:38:28.417544+07:00","actor":"postgres","source":"replan"}, {"id":"6dfa5ceb-dbff-4e08-bd74-77a5975d8fa0","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"unit","old_value":null,"new_value":"1.0","changed_at":"2026-12-02T22:38:28.417544+07:00","actor":"postgres","source":"replan"}, {"id":"796b2ba3-4bcf-40ed-b1ab-ee0766f7211b","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"start_date","old_value":"2026-12-09","new_value":"2026-12-10","changed_at":"2026-12-02T22:38:28.652566+07:00","actor":"postgres","source":"replan"}, {"id":"5f9b8c88-da75-4f4b-99be-a1a214e965ca","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"due_date","old_value":"2026-12-12","new_value":"2026-12-13","changed_at":"2026-12-02T22:38:28.652566+07:00","actor":"postgres","source":"replan"}, {"id":"e74641f4-496a-4457-a599-59c74adfd366","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"ready_date","old_value":"2026-12-12","new_value":"2026-12-13","changed_at":"2026-12-02T22:38:28.652566+07:00","actor":"postgres","source":"replan"}, {"id":"a934e790-bc0f-4a8e-a3e9-f9ba0c531696","order_id":"c62088af-59f4-4276-9405-b7bd1755d161","field":"status","old_value":"pending","new_value":"in_progress","changed_at":"2026-12-02T22:38:29.021376+07:00","actor":"postgres (limited_writer)","source":"unknown"}] |
 | events and audit RLS grants are restricted | PASS |  |
 | new RPC grant matrix is service-role only and legacy execute grants remain | PASS |  |
 | anon cannot invoke replan | PASS |  |
@@ -106,6 +107,7 @@ Replan output: {"ok": true, "changed_count": 4}
 | mutation: normal pickup booking blocked at full production load | PASS | test output=DO; f; ROLLBACK |
 | mutation: ready-stock pickup gets false capacity conflict | PASS | test output={"ok": true, "changed_count": 0}; f; ROLLBACK |
 | mutation: frozen pickup uses stored null readiness | PASS | test output={"ok": true, "changed_count": 0}; f; ROLLBACK |
+| mutation: partial Shopee collision checks capacity per original day | PASS | test output={"ok": true, "changed_count": 3}; f; ROLLBACK |
 | mutation: customer block can restart inside old span | PASS | test output={"ok": true, "changed_count": 2}; f; ROLLBACK |
 | mutation: closed pickup order booking accepted | PASS | test output=DO; f; ROLLBACK |
 | mutation: disable freeze | PASS | test output={"ok": true, "changed_count": 7}; f; ROLLBACK |
