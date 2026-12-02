@@ -1,17 +1,22 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../..');
-const pgBin = 'D:/AI-Workspace/tools/pg17/pgsql/bin';
-const tempRoot = 'D:/AI-Workspace/runtime/cache/temp';
+const pgBin = process.env.KMO_PG_BIN;
+const cacheRoot = process.env.KMO_PG_CACHE_DIR ?? path.join(os.tmpdir(), 'kmo-vehicle-intake-pg-cache');
+await mkdir(cacheRoot, { recursive: true });
 const port = process.env.KMO_PG_TEST_PORT || '54341';
-const dataDir = await mkdtemp(path.join(tempRoot, 'vehicle-intake-lockdown-'));
-const psql = path.join(pgBin, 'psql.exe');
-const pgCtl = path.join(pgBin, 'pg_ctl.exe');
-const initdb = path.join(pgBin, 'initdb.exe');
+const dataDir = await mkdtemp(path.join(cacheRoot, 'vehicle-intake-lockdown-'));
+const pgTool = (name) => pgBin
+  ? path.join(pgBin, `${name}${process.platform === 'win32' ? '.exe' : ''}`)
+  : `${name}${process.platform === 'win32' ? '.exe' : ''}`;
+const psql = pgTool('psql');
+const pgCtl = pgTool('pg_ctl');
+const initdb = pgTool('initdb');
 const passed = [];
 const failed = [];
 const raw = [];
@@ -40,7 +45,7 @@ function noAnonPolicies(db) {
     && sql(`SELECT count(*) FROM pg_policies WHERE schemaname='storage' AND tablename='objects' AND ('anon'=ANY(roles) OR 'public'=ANY(roles)) AND position('vehicle-intake-images' IN concat_ws(' ',qual,with_check))>0;`, db) === '0';
 }
 function bootstrap(db) {
-  tool(path.join(pgBin, 'createdb.exe'), ['-h', '127.0.0.1', '-p', port, '-U', 'postgres', db]);
+  tool(pgTool('createdb'), ['-h', '127.0.0.1', '-p', port, '-U', 'postgres', db]);
   tool(psql, args(db, ['-c', `CREATE SCHEMA storage; CREATE TABLE storage.buckets(id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL); CREATE TABLE storage.objects(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bucket_id text NOT NULL, name text NOT NULL); ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY; GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role; GRANT ALL ON storage.objects TO anon, authenticated, service_role;` ]));
 }
 function hiddenFromAnon(name, query, db) {

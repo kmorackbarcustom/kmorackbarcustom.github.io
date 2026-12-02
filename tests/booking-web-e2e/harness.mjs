@@ -3,25 +3,30 @@
 //   node tests/booking-web-e2e/harness.mjs [--legacy] [--port 8787]   (--legacy = baseline only, no T3 migration => RPC missing => 404 PGRST202)
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const harnessDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(harnessDir, '../..');
 const testDir = path.join(repo, 'supabase/tests/booking-rpc');
-const pgBin = 'D:/AI-Workspace/tools/pg17/pgsql/bin';
-const tempRoot = 'D:/AI-Workspace/runtime/cache/temp';
-const dataDir = await mkdtemp(path.join(tempRoot, 'kmo-pg17-e2e-'));
+const pgBin = process.env.KMO_PG_BIN;
+const cacheRoot = process.env.KMO_PG_CACHE_DIR ?? path.join(os.tmpdir(), 'kmo-booking-e2e-pg-cache');
+await mkdir(cacheRoot, { recursive: true });
+const dataDir = await mkdtemp(path.join(cacheRoot, 'kmo-pg17-e2e-'));
 const port = '54330';
 const httpPort = Number(process.argv.includes('--port') ? process.argv[process.argv.indexOf('--port') + 1] : 8787);
 const LEGACY = process.argv.includes('--legacy');
 const LIVE = 'https://xfhpwxjywqgqefbncumm.supabase.co';
 const LOCAL = `http://127.0.0.1:${httpPort}`;
-const psql = path.join(pgBin, 'psql.exe');
-const pgCtl = path.join(pgBin, 'pg_ctl.exe');
-const initdb = path.join(pgBin, 'initdb.exe');
+const pgTool = (name) => pgBin
+  ? path.join(pgBin, `${name}${process.platform === 'win32' ? '.exe' : ''}`)
+  : `${name}${process.platform === 'win32' ? '.exe' : ''}`;
+const psql = pgTool('psql');
+const pgCtl = pgTool('pg_ctl');
+const initdb = pgTool('initdb');
 const passed = [];
 const failed = [];
 const raw = [];

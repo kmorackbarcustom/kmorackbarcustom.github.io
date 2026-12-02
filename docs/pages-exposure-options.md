@@ -2,9 +2,9 @@
 
 ## Current evidence and recommendation
 
-The November 30 audit reports HTTP 200 responses for internal repository files, including agent handoff/task material, documentation, Supabase source, SQL migrations, and daily records. A branch-root Pages source can expose any file in that publishing directory; `.gitignore` only affects Git's untracked-file handling and does not filter files already tracked or published.
+The November 30 audit reports HTTP 200 responses for project notes, documentation, Supabase source, SQL migrations, and daily records. A branch-root Pages source can expose any file in that publishing directory; `.gitignore` only affects Git's untracked-file handling and does not filter files already tracked or published.
 
-Recommended path: use a GitHub Actions publishing workflow that copies an explicit file allowlist into `_site`, review the artifact, then change the Pages source to GitHub Actions after owner approval. The prepared allowlist and disabled workflow in this repository are examples only; they do not change Pages settings or publish a new deployment.
+Recommended path: use a GitHub Actions publishing workflow that copies an explicit file allowlist into `_site`, review the artifact, then change the Pages source to GitHub Actions after approval. The prepared allowlist and disabled workflow in this repository are examples only; they do not change Pages settings or publish a new deployment.
 
 | Option | Advantages | Trade-offs and failure modes | Assessment |
 |---|---|---|---|
@@ -34,10 +34,10 @@ Repository-wide source and documentation searches found these routes and depende
 
 `docs/pages-allowlist/allowlist.txt` contains the exact prepared file paths. The copier rejects protected roots including `.git`, environment files, task and handoff files, and all Markdown files, even if listed. SQL setup, README, example configuration, documentation, migrations, function source, scripts, tests, outputs, and pilot directories are intentionally not included. The local test reads allowlisted HTML and JavaScript files and checks existing local `src`, `href`, `action`, import/export, and literal `fetch()` dependencies against the list; this is a static check and needs review for dynamic references.
 
-## Migration and owner gates
+## Migration and verification
 
 1. Review the allowlist against live customer links, QR codes, LINE Flex/rich-menu settings, and every page's local imports. Add only required runtime files.
-2. Obtain owner GO to merge/deploy and change the GitHub Pages source. The disabled workflow must remain inactive before this gate.
+2. Obtain approval to merge/deploy and change the GitHub Pages source. The disabled workflow must remain inactive before this step.
 3. Activate the reviewed workflow and select GitHub Actions as the Pages source. Dispatch the workflow to publish the allowlisted artifact.
 4. Inspect the deployed URL: verify each preserved route and dependency, and confirm representative internal paths return 404. Keep this as a separate production verification; local tests do not prove deployed behavior.
 5. If choosing a different option, migrate routes and links before removing old paths. Repository-history cleanup is a separate owner decision; removing a file from the current tree does not remove prior Git history.

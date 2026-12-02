@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const REF = "xfhpwxjywqgqefbncumm";
 const TABLES = ["bookings", "holidays", "production_allocations", "orders"];
-// ตัวที่ระบุชื่อเองในบรีฟ T1 (13 ตัวของสคริปต์ต้นแบบ + RPC สั่งซื้อ/สถานะ + ตัวที่ trigger เรียก)
+// Explicitly included routines (13 prototype routines plus ordering/status RPCs and trigger dependencies).
 const NAMED_FNS = [
   "get_booking_availability", "generate_job_id", "kmo_day_has_capacity", "kmo_allocate_forward", "kmo_allocate_backward",
   "kmo_today", "get_schedule_health", "get_upcoming_queue_density", "kmo_production_days", "kmo_daily_allocation_units",
@@ -176,7 +176,7 @@ if (WRITE) {
 สำเนานิยามจริงของฝั่งจอง+คิวผลิต ดึงแบบอ่านอย่างเดียว (Management API \`read_only:true\`) ก่อนแก้อะไรทั้งสิ้น
 ตาราง: ${TABLES.join(", ")} · project ref \`${REF}\`
 
-- \`functions.sql\` function ใน schema public ที่อ้างถึง 4 ตารางนี้ / trigger เรียก / อยู่ในรายชื่อบรีฟ T1 (บรรทัดหัวบล็อก = owner, security definer, volatility, config, acl)
+- \`functions.sql\` function ใน schema public ที่อ้างถึง 4 ตารางนี้ / trigger เรียก (บรรทัดหัวบล็อก = owner, security definer, volatility, config, acl)
 - \`tables.sql\` คอลัมน์ · constraint · index · \`policies-rls.sql\` RLS + acl ตาราง + policy · \`triggers.sql\` trigger
 - \`cron-jobs.md\` ชื่อ+ตารางเวลา+active เท่านั้น (ไม่มี command)
 - \`manifest.json\` sha256 ของแต่ละบล็อกหลัง normalize (ตัดช่องว่างท้ายบรรทัด)

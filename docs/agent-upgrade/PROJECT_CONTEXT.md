@@ -1,176 +1,176 @@
-# Project Context: KMO LINE Chat Agent Upgrade
+# Project Context: Booking and Staff Administration
 
-**Last Updated:** 2026-11-15 — Owner confirmed one live LINE text roundtrip; dashboard acceptance remains partial
-**Current Phase:** Phases 1–4 are deployed. Phase 5 remains OPEN pending written live image evidence. The separate LINE Inbox Dashboard is committed at `00f72ddb` and published from `main`. Migration `20261114120000` is applied and recorded. `line-webhook` v52 and `staff-reply` v10 are ACTIVE with `verify_jwt=false`; `telegram-webhook` remains v35 because `TELEGRAM_WEBHOOK_SECRET` is not configured.
-**Progress:** Production has the inbox schema/RPCs, RLS, three `pg_cron` jobs, and the dashboard pages. The Owner's screenshot confirms one real text message received an AI reply that requested vehicle/rack details. The screenshot does not show the admin Inbox row; Codex did not send the test message.
-**Next Action:** Confirm the test conversation appears in the admin Inbox and complete staff takeover/reply acceptance. Configure `TELEGRAM_WEBHOOK_SECRET` through the secure project settings before deploying the newer Telegram webhook code. Phase 5 image-matrix evidence remains a separate open item.
+This document gives a system overview without customer names, contact details, order identifiers, or repair histories.
 
-## 2026-11-15 Release Status — LINE Inbox Dashboard
+Staff-facing pages use a shared browser authentication helper.
+The helper exchanges a passcode for an issued session and removes legacy passcode storage.
 
-- **Scope:** `admin-line-reply.html` and `staff-reply` provide a paginated customer inbox, search and AI/human filters, customer text/image history, persistent takeover/resume, and staff text replies. `AdminOrderDashboard.html` links to the Inbox. The new migration adds inbox records, a per-customer delivery gate, and 90-day transcript cleanup. Telegram `/resume` only clears its existing timed pause; it reports when persistent human takeover still needs to be returned in the dashboard.
-- **Safety:** AI text/image delivery fails closed on takeover, timed pause, missing customer state, or database errors. Staff and AI sends share a per-customer 30-second lease with a unique owner token; a heartbeat renews it every 10 seconds and aborts the current LINE send if renewal fails or cannot be confirmed within 5 seconds. An aborted send follows the existing uncertain-delivery path, so it is not automatically retried. LINE API POSTs use an aborting 8-second fetch timeout, unsafe POST retries are disabled, and response bodies are discarded for success and error statuses. Staff passcodes are compared via fixed-length digests and failed passcode attempts are rate-limited to 10 per client IP per 15-minute window; only an HMAC fingerprint of the forwarded IP is stored, with hourly cleanup. Staff requests use an idempotency ID. Takeover/resume changes and their audit entries are written in one database transaction, so an audit insert failure rolls back the mode change. `staff-reply` has local `verify_jwt = false` so its own passcode check can run; raw passcodes are not persisted in browser storage. Existing 6-hour AI session TTL is unchanged.
-- **Inbox refresh fix (deployed 2026-11-15; Owner live acceptance pending):** valid passcodes issue a signed 8-hour staff session token using the server-only Supabase service-role key and current `STAFF_PASSCODE`; rotating the passcode invalidates issued tokens. The raw passcode is not stored. The token is kept in tab-scoped `sessionStorage` so refresh survives F5; logout removes the tab token and clears visible customer data. Unicode passcodes are UTF-8/base64url encoded for the request header, while legacy `x-staff-key` callers remain supported. A copied token remains valid until expiry or passcode rotation, and a prior authenticated session is not revoked by later failed passcode attempts. The dashboard polls the current customer page and selected history every 10 seconds while visible, refreshes when the tab becomes visible, preserves loaded images and the chat reading position, skips overlapping user loads, avoids rebuilding unchanged lists/threads, and times out each poll after 8 seconds. No database migration was needed.
-- **Production changes:** applied only `20261114120000_line_inbox_dashboard.sql` with `supabase db query --linked --file`, then marked only version `20261114120000` applied. Verified the inbox/auth tables and RLS, delivery/auth RPCs, `pg_cron` 1.6.4 named scheduling support, and all three expected jobs. No legacy migration history was rewritten.
-- **Deployments:** `line-webhook` v52 and `staff-reply` v11 are ACTIVE with `verify_jwt=false`. GitHub Pages serves commit `11a28ec20618ca7a38bc57226c744ead8357a673`; the Inbox page returned HTTP 200 and contains the Unicode header and polling code. `staff-reply` CORS preflight returned HTTP 200 with the expected origin and `x-staff-key-b64`/`x-staff-session` headers. `telegram-webhook` was not deployed because the required `TELEGRAM_WEBHOOK_SECRET` is absent; its production version remains v35.
-- **Local evidence:** 54 targeted Deno tests passed across webhook delivery, image flow, inbox/session/delivery helpers, LINE/auth helpers, and the migration behavior test. `deno check`, targeted `deno lint`, `deno fmt --check`, `git diff --check`, and inline-script syntax checks passed. The post-review regression verifies a failed AI inbox write remains retryable and a duplicate event reaches the next delivery gate. Gitleaks scanned the 23 staged task files in redacted mode and reported no leaks.
-- **Inbox refresh fix checks:** `staff-auth.test.ts` passes 4/4, including Unicode header decoding, legacy header fallback, expiry/tamper/passcode-rotation checks; `deno check` for `staff-reply`, targeted `deno lint`, `deno fmt --check`, `git diff --check`, and inline-script syntax all pass. OpenCode and AGY final reviews found no blockers. Hosted page and CORS preflight are verified; Owner's authenticated browser/LINE acceptance is pending.
-- **Review record:** AGY found no remaining blockers in the dashboard/image/audit findings. OpenCode identified the text inbox-write retry bug; it was fixed, covered by a test, and re-reviewed as cleared. OpenCode noted the event-state update is best-effort if the database also rejects that update; in that case the existing 600-second stale-processing reclaim remains the fallback.
-- **Not verified:** the Owner has not yet confirmed the Inbox renders after entering the staff passcode, incoming LINE updates appear without refresh, or F5 preserves the session. Staff takeover/reply and live image retrieval were not accepted. The newer Telegram webhook auth is not deployed until the secret is configured. No full-repository secret scan, pre-existing page RLS audit, live forwarded-IP behavior test, or live image-matrix evidence was done. LINE image content may become unavailable after an unspecified retention period: [Get content](https://developers.line.biz/en/reference/messaging-api/#get-content).
+## Staff session overview
 
----
+Protected requests send the issued session through the internal proxy.
+A rejected session triggers one renewal attempt; another rejection ends the request.
+The interface distinguishes wrong passcodes, outdated sessions, and temporary service failures.
+If a browser cannot show a passcode dialog, the page displays a recovery message.
 
-## 🎯 สถานะปัจจุบัน
+Passcodes are not saved in browser storage.
 
-### Phase Status Ledger
-
-| Phase | Status | Production | Docs synced |
-|---|---|---:|---:|
-| Phase 1 — Identity Model Fix | CLOSED | Yes | Yes |
-| Phase 2 — Model Eval / Selection | CLOSED | N/A | Yes |
-| Phase 3 — Agent Tool-Calling Loop | CLOSED | Yes | Yes |
-| Phase 4 — Reply-First / Push-Fallback | CLOSED (monitoring limitation recorded) | Yes | Yes |
-| Phase 5 — LINE Image Understanding | RELEASED — E2E EVIDENCE NOT RECORDED | All | In progress |
+Application pages cover booking, orders, inventory, settings, audit history, and staff replies.
 
 
-### เสร็จแล้ว (Completed — 2026-08-28, นอกขอบเขต agent upgrade แต่ทำระหว่างเซสชันเดียวกัน)
 
-| งาน | หมายเหตุ |
-|---|---|
-| แก้ AI มั่วลิงก์แผนที่ (commit 2623d0c) | เพิ่มกฎห้ามแต่ง URL/เบอร์ขึ้นเองใน LINE_AI_SAFETY_RULES |
-| แก้ line-webhook 401 (verify_jwt) | flip เป็น false, deploy แล้ว — AI ตอบ LINE ได้ปกติ |
-| แก้ internal-proxy 403 บน system_settings (commit 35582f5) | เพิ่ม GET-only carve-out ให้ admin-shop-config โหลดได้ |
-| ล็อก internal-proxy ต้องขออนุญาตก่อนแก้ (commit 46985a9) | ตาม CEO instruction — ดู memory [[internal-proxy-locked]] |
-| แก้ bookingdashboard รูปโหลดไม่ขึ้น (commit dd2669a) | เพิ่ม `booking-images` เข้า storage allowlist |
-| แก้ lightbox กดดูรูปใหญ่ไม่ได้ (commit 037ce04) | onclick เดิมพังจาก JSON.stringify quote ชนกับ HTML attribute |
+
+## System overview
+
+### Booking and scheduling
+
+Booking requests are validated and recorded through database functions.
+Scheduling assigns dates using configured capacity and calendar rules.
+Customer pages and staff tools use the shared API layer.
+Server functions send staff notifications for configured events.
+Tests use synthetic records and temporary local services.
+
+
+
+
+### Data and verification
+
+Database changes are represented by versioned migration files.
+Local tests exercise database behavior against a temporary PostgreSQL instance.
+A local test result does not establish deployed or customer-facing behavior.
+Verify hosted behavior separately before relying on it.
+Keep customer records out of project documentation.
+
+
+
 | รวมรหัสร้าน KMO เหลือ (ไม่เก็บค่าในรีโป) ตัวเดียว | unify internal-proxy verifier + staff-reply `STAFF_PASSCODE` secret |
-| แก้ rebuild_production_schedule crash (commit 8106827 + migration ตามหลัง) | order ค้าง in_progress เกิน due_date เคยล้มทั้งระบบ ตอนนี้ skip เฉยๆ ไม่แตะข้อมูล order |
 
-### ⚠️ ปัญหาที่ยังไม่จบ (ต้อง CEO ทำเอง)
 
-**Production data ที่แก้ไม่ได้ครบ:** ระหว่างแก้ crash bug ด้านบน migration รอบแรก (ที่ถูกแทนที่แล้ว) ได้เขียนทับ `start_date`/`due_date` ของ 3 order ที่ยังทำอยู่จริง (`ORD-20260816-F750`, `ORD-20260802-2DF5`, `ORD-20260822-46DE`) — **✅ CEO ใส่ค่าที่ถูกต้องเองแล้ว 2026-08-28 (~17:59 ICT)**: Mei Fern start 08-26/due 08-30, อรรถพล(F750) 08-27/08-27, ช่างเบส 08-28/08-28. ปิดเคสนี้ (หมายเหตุ: F750 กับ 46DE start=due วันเดียวกัน — ถ้าตั้งใจ = งานรีบ 1 วัน ก็โอเค)
+## Implementation summary
 
-### เสร็จแล้ว (Implementation — 2026-08-28 session 2)
+The shared authentication helper stores an issued session and supports one retry after a rejected session.
 
-| Phase | งาน | Commit | Verify |
-|---|---|---|---|
-| 1 | `customers.line_display_name` แยกจาก `name`; helper `upsertLineCustomer`; trigger comment; migration `20260828160000` | 38efad7 | 29 line customers มี line_display_name ครบ; 8 ที่โดนทับ (K.9=บุณยสิทธิ์ ฯลฯ) กู้ชื่อ LINE จริงจาก getProfile() แล้ว |
-| 1 | admin-line-reply + staff-reply แสดง 2 ชื่อ | 38efad7 | staff-reply `list` คืน line_display_name, ทดสอบด้วย anon key ของหน้าจริง — เห็น "บุณยสิทธิ์ วรุตม์พงศ์ / LINE:K.9" |
-| 2 | Eval + production model selection | d294b30 / b317d22 / 423794c | initial Gemma eval ผ่าน; 0731 ถูก retire และ migrated เป็น `deepseek-v4.1-flash:cloud` (head-to-head 8 scenarios); 2026-10-21 selected `deepseek-v4.1-flash:1017-cloud`, deployed v48, exact-tag synthetic tool/grounding eval 8/8. LINE customer round-trip ยังไม่ทำ |
-| 3 | Agent loop (`generateLineReplyAgent`, ≤3 รอบ), 3 tools (`search_products`,`get_order_status`,`check_queue`), FAQ inline | b083cd1 | E2E signed webhook → 200, agent เรียก tool + ตอบจริง (4.7s). exclusive-once-linked: stranger เห็น 0 rows, เจ้าของเห็น 1 |
-| 3 | `getCustomerContext` exclusive-once-linked (แยก own vs phone-unlinked query แทน OR) | b083cd1 | SQL proof |
-| 4 | Reply-first → Push-fallback เมื่อ LINE Reply ล้มเหลว | 9a6e194 | handler path อยู่ใน production; ยังไม่เจอ expired reply token จริง จึงคงเป็น monitoring limitation |
+The browser clears legacy passcode entries when authentication is configured.
 
-### Phase 5 initial implementation / deploy snapshot — 2026-08-29
+Booking and vehicle intake checks run against temporary local database instances.
+Test infrastructure can locate PostgreSQL tools from PATH or a configured directory.
+Temporary test data is stored under the operating system temporary directory by default.
 
-This table is a historical snapshot; the current production version and rollout are recorded in the status header above.
 
-| Item | Current truth |
-|---|---|
+
+
+## Maintenance notes
+
+Keep user-facing behavior, database changes, and test evidence documented separately.
+Review current source and deployed behavior before making operational assumptions.
+Do not copy customer identifiers or contact data into this overview.
+
+
+
 | Brief | Approved in `adb48ed` |
-| Implementation | 12a6dff |
-| Automated tests | 31 passed / 0 failed across _shared/*.test.ts |
-| Production function | line-webhook v46 (entrypoint pins commit `4b98aac`), deployed 2026-08-30T11:23:37Z |
-| JWT gate | `verify_jwt=false` verified after deploy |
-| Image rollout | `all` (changed by owner, undated — `system_settings` has no updated_at trigger and no audit_logs row); text rollout remains `all` |
-| Remaining gate | Owner live test reported OK (slip recognised, Telegram alert immediate) but not written down. Phase 5 stays OPEN until the case results are recorded. |
 
-### Post-deploy AI hardening (2026-08-28/29)
+This overview is intentionally limited to anonymized application behavior.
 
-| งาน | Commit | Current truth |
-|---|---|---|
-| ป้องกัน token-loop / repeated-chunk garbage | 423794c | `isDegenerateText()` guard ทำให้ Ollama failure ตกไป Gemini fallback |
-| สลับ production model เป็น DeepSeek dated tag | d294b30 | `deepseek-v4-flash:0731-cloud` เคยเป็น chat/agent model — retired 2026-09-19; **production ปัจจุบัน `deepseek-v4.1-flash:1017-cloud` (line-webhook v48, 2026-10-21)** |
-| บันทึก final model-eval verdict | b317d22 | `phase2-model-eval.md` ต้องอ่าน final addendum เป็น authoritative verdict |
-| ใส่ current Thai date ใน system prompt | 92bc3f5 | ลดการตีความ due/pickup date ผิดบริบทเวลา |
-| log คำตอบ AI สำเร็จ | 927c18d | มี success logging สำหรับ post-deploy monitoring ไม่ใช่ log เฉพาะ error |
 
-### ⚠️ Incident (session 2) — verify_jwt reset
 
-`supabase functions deploy --use-api` reset `verify_jwt` → `true` (default) ทุกครั้ง เพราะไม่มี `supabase/config.toml` pin ไว้ → LINE/Telegram webhook โดน gateway ตอบ 401 (ไม่มี JWT). line-webhook เป็น `true` อยู่ ~1 ชม. ระหว่าง deploy Phase 1 จนพบและแก้ (ข้อความ LINE ในช่วงนั้น AI ไม่ตอบ — ปริมาณต่ำ, ตรวจ log ไม่ได้เพราะ Supabase logs API ล่มตอนนั้น). แก้: สร้าง `supabase/config.toml` pin `verify_jwt=false` ให้ line-webhook/telegram-webhook/telegram-notify (commit 32dbca7). ยืนยันแล้วว่า deploy รอบถัดไป verify_jwt ยัง false.
 
----
 
-## 📝 Last Session Summary
 
-**Session 3 — 2026-08-29 (truth reconciliation + pre-Phase 5 verification)**
-- ✅ Reconciled docs against production code/HEAD `927c18d`: chat model is DeepSeek, not Gemma; degenerate guard + Gemini fallback + success logging are live.
-- ✅ Verified `gemma4:31b-cloud` image capability directly through Ollama native `/api/chat` and OpenAI-compatible `/v1/chat/completions`; controlled images were read correctly with no degenerate output in the test set.
-- ✅ Confirmed current LINE webhook only processes `message.type === "text"`; image handling is not implemented yet.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 - ⛔ No Phase 5 code started. Next action after clean docs commit is a separate Phase 5 brief.
 
-**Session 2 — 2026-08-28 (implementation)**
-- ✅ Phase 1–4 ทั้งหมด: build + deploy production + verify (ดูตาราง "เสร็จแล้ว" ด้านบน) commits 38efad7 / b083cd1 / 9a6e194
-- ✅ Phase 2 initial eval พิสูจน์ว่า Gemma tool-calling ได้; subsequent head-to-head + production hardening สรุป final เป็น `deepseek-v4-flash:0731-cloud` (`phase2-model-eval.md`)
-- ⚠️ Incident: deploy รีเซ็ต verify_jwt → true, LINE webhook เงียบ ~1 ชม. แก้ด้วย `supabase/config.toml` (commit 32dbca7)
-- บทเรียน: ทุก `supabase functions deploy` ต้องเช็ค verify_jwt หลัง deploy จนกว่าจะมั่นใจ config.toml ครอบคลุมทุก fn
 
-**Session 1 — 2026-08-28 (discovery)**
 
-### ทำอะไรเสร็จไปบ้าง
-- ✅ ไล่ debug + แก้บั๊ก production จริง 8 จุด (ตารางด้านบน)
-- ✅ สัมภาษณ์ requirement เต็มรูปสำหรับ agent upgrade (5 หัวข้อ Vision → Data ตาม discovery-interview skill)
-- ✅ ตรวจสอบทางเลือก Hermes/OpenClaw — สรุปว่าไม่เหมาะ (ไม่ใช่ always-on service)
-- ✅ ตรวจสอบทางเลือกย้ายไป SaaS Product Hub (BK01) — สรุปว่ายังไม่พร้อม ไม่รอ
-- ✅ ยืนยันกติกา identity/matching, tool-call round limit (3), Reply/Push strategy
 
-### เจอปัญหาอะไร
-- ⚠️ ผมยืนยันผิดว่า "ไม่มี order-status tool" ทั้งที่ `getCustomerContext` มีอยู่แล้ว — ต้องเปิดไฟล์อ่านจริงก่อนสรุป ไม่ใช่เดาจาก commit message
-- ⚠️ แก้ crash bug เกินตัว — ไปเปลี่ยน due_date ของ order ที่ "กำลังทำอยู่จริง" ทั้งที่ควรแค่กันไม่ให้ crash เฉยๆ ไม่ควร mutate ข้อมูล production โดยไม่ถามก่อน
-  - **บทเรียน:** แก้ crash-safety กับแก้ business data เป็นคนละเรื่อง ต้องแยกให้ชัดก่อนลงมือ โดยเฉพาะกับ order ที่มีสถานะ "active" อยู่
 
-### บทเรียนที่ได้
-- 💡 CEO ขอชัดเจน: เสนอแผนแก้ปัญหาเป็น**แผนระยะยาวเท่านั้น** ไม่เสนอกรอบ "เร็ว/ง่าย" อีก — บันทึกไว้ใน memory [[propose-longterm-only]]
-- 💡 ก่อนแตะข้อมูล production ที่ "กำลังใช้งานจริง" (เช่น order ที่ in_progress) ต้องถามนโยบายก่อนเสมอ ไม่ตัดสินใจเอง
 
----
 
-## 🚀 Next Steps
 
-### ต้องทำอะไรต่อ (ลำดับความสำคัญ)
-1. **Phase 5 evidence backfill (rollout already `all`):**
-   - [x] เปิด `line_ai_image_rollout=all` — owner ทำไปแล้ว
-   - [x] เคสสลิป/หลักฐานโอน — owner เทสจริง ผลโอเค แยกสลิปได้ + Telegram แจ้งทีมงานทันที
-   - [ ] บันทึกหลักฐาน: ข้อความแจ้งเตือน Telegram มี LINE messageId จริงอยู่ในนั้นแล้ว ใช้เป็น raw evidence ได้
-   - [ ] เคสที่เหลือของ matrix: รูปรถเต็มคัน, close-up อุปกรณ์, ข้อความก่อนแล้วส่งรูปตาม (session continuity), รูปนอกบริบทร้าน (ห้ามแต่ง service/product)
-   - [ ] ครบแล้วค่อย mark Phase 5 CLOSED
 
-2. **Standing production monitoring:**
-   - [ ] ตรวจ DeepSeek tool discipline / hallucination / degenerate fallback / latency ต่อเนื่อง
-   - [ ] เก็บ evidence ถ้า Reply ล้มเหลวและ Push fallback ถูกใช้จริง
-   - [ ] Push quota tracking ยัง deferred
 
-3. **Deferred / separate scopes:**
-   - [ ] Facebook Messenger integration
-   - [ ] pgvector semantic search
-   - [ ] ลูกค้าเลือกวันติดตั้งเอง — ต้องออกแบบ schema/queue policy แยก
 
----
 
-## ❓ Open Questions / Decisions Needed
 
-| คำถาม | ต้องตัดสินใจเมื่อ | Impact |
-|---|---|---|
-| Phase 5 owner live E2E เคสที่เหลือ (นอกจากเคสสลิปที่ผ่านแล้ว) | ก่อน mark Phase 5 CLOSED — rollout `all` เปิดไปแล้ว | เป็น evidence gate ย้อนหลัง ไม่ใช่ release gate อีกต่อไป |
-| Push quota tracking (นับ+แจ้งเตือนใกล้เต็ม 300/เดือน) | ยังไม่ต้องตอนนี้ (usage ต่ำ) | รอปริมาณแชทโตขึ้นค่อยทำ |
-| "ลูกค้าเลือกวันติดตั้งเอง" ออกแบบยังไงให้เข้ากับตัวจัดคิวผลิต | ก่อนเริ่มแก้ CustomerOrder.html | ต้อง session แยกออกแบบ schema |
 
----
 
-## 📁 ไฟล์สำคัญในโปรเจค
 
-| ไฟล์ | Path | หน้าที่ |
-|---|---|---|
-| PRD.md | `./PRD.md` | ภาพรวม/ขอบเขต/สถาปัตยกรรม |
-| implementation_plan.md | `./implementation_plan.md` | ขั้นตอนทำจริง + verification |
-| line-webhook | `../../supabase/functions/line-webhook/index.ts` | agent loop entry + reply/push fallback |
-| line-agent-tools.ts | `../../supabase/functions/_shared/line-agent-tools.ts` | tool schemas + executors (search_products / get_order_status / check_queue) |
-| ai-providers.ts | `../../supabase/functions/_shared/ai-providers.ts` | `generateLineReplyAgent` (tool loop) + `generateLineReply` (single-shot) + Gemini fallback |
-| customer-context.ts | `../../supabase/functions/_shared/customer-context.ts` | `getCustomerContext` (exclusive-once-linked) + `upsertLineCustomer` (identity) |
-| config.toml | `../../supabase/config.toml` | pins verify_jwt=false for webhook fns — DO NOT delete |
-| phase2-model-eval.md | `./phase2-model-eval.md` | model selection + pre-Phase 5 vision capability evidence |
-| DEVELOPMENT_WORKFLOW.md | `./DEVELOPMENT_WORKFLOW.md` | canonical phase workflow + gates |
 
----
 
-**Template Version:** adapted from project-templates v1.0 (ตัดส่วน Hermes/OpenClaw mailbox ออกเพราะไม่ใช้ในโปรเจกต์นี้)
-**Last Edited By:** GPT-5.6 Sol (2026-08-29 truth reconciliation)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+This summary excludes customer-specific records.

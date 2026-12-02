@@ -1,18 +1,23 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(testDir, '../../..');
-const pgBin = 'D:/AI-Workspace/tools/pg17/pgsql/bin';
-const tempRoot = 'D:/AI-Workspace/runtime/cache/temp';
-const dataDir = await mkdtemp(path.join(tempRoot, 'kmo-pg17-'));
+const pgBin = process.env.KMO_PG_BIN;
+const cacheRoot = process.env.KMO_PG_CACHE_DIR ?? path.join(os.tmpdir(), 'kmo-booking-rpc-pg-cache');
+await mkdir(cacheRoot, { recursive: true });
+const dataDir = await mkdtemp(path.join(cacheRoot, 'kmo-pg17-'));
 const port = process.env.KMO_PG_TEST_PORT ?? process.env.KMO_BOOKING_RPC_PORT ?? '54329';
-const psql = path.join(pgBin, 'psql.exe');
-const pgCtl = path.join(pgBin, 'pg_ctl.exe');
-const initdb = path.join(pgBin, 'initdb.exe');
+const pgTool = (name) => pgBin
+  ? path.join(pgBin, `${name}${process.platform === 'win32' ? '.exe' : ''}`)
+  : `${name}${process.platform === 'win32' ? '.exe' : ''}`;
+const psql = pgTool('psql');
+const pgCtl = pgTool('pg_ctl');
+const initdb = pgTool('initdb');
 const passed = [];
 const failed = [];
 const raw = [];

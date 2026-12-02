@@ -1,6 +1,6 @@
-# Booking RPC contract (T3)
+# Booking RPC contract
 
-Run offline tests from the KMO repository root with `node supabase/tests/booking-rpc/run.mjs`. The runner uses the portable PostgreSQL 17 binaries at `D:/AI-Workspace/tools/pg17/pgsql/bin`, binds only to `127.0.0.1:54329` by default, and accepts `KMO_PG_TEST_PORT` to select an isolated lane port (`KMO_BOOKING_RPC_PORT` remains a legacy alias). It loads the selected live-baseline blocks, creates local `anon` / `authenticated` / `service_role` roles and `net.http_post` stub, then stops and removes the temporary data directory. It never connects to Supabase.
+Run offline tests from the repository root with `node supabase/tests/booking-rpc/run.mjs`. The runner locates PostgreSQL 17 tools (`psql`, `pg_ctl`, `initdb`, and `createdb`) from `PATH` by default, adding `.exe` on Windows. Set `KMO_PG_BIN` to select a directory containing these tools. Temporary database files use a directory under the operating system's temporary folder by default; set `KMO_PG_CACHE_DIR` to select another parent directory. The runner binds only to `127.0.0.1:54329` by default and accepts `KMO_PG_TEST_PORT` to select an isolated lane port (`KMO_BOOKING_RPC_PORT` remains a legacy alias). It loads the selected baseline blocks, creates local `anon` / `authenticated` / `service_role` roles and a `net.http_post` stub, then stops and removes the temporary data directory. It never connects to Supabase.
 
 ## RPCs
 
@@ -52,7 +52,7 @@ The request ID must belong to a booking whose `images` array is empty. Up to 10 
 
 Returns one row per date: `(day, used, cap, is_closed, closed_reason)`. `closed_reason` is `weekday`, `holiday`, or null; Tuesday takes precedence if a date matches both. Ranges longer than 366 dates or reversed/null ranges raise `KMO_BAD_RANGE` (`P0001`).
 
-## Holiday conflict notification for T5
+## Holiday conflict notification
 
 The `holidays` trigger calls the existing Telegram function URL with this JSON body; it sends no phone number or LINE UID:
 
@@ -75,17 +75,17 @@ The `holidays` trigger calls the existing Telegram function URL with this JSON b
 }
 ```
 
-`hit` is `appointment`, `pickup`, or `both`. No overlapping active booking means no post. Notification errors are swallowed so the holiday write succeeds. `telegram-notify` does not yet handle this type; the receiver change belongs to T5.
+`hit` is `appointment`, `pickup`, or `both`. No overlapping active booking means no post. Notification errors are swallowed so the holiday write succeeds. `telegram-notify` does not yet handle this type; receiver support is tracked separately.
 
 ## เพดานช่วงวันรับรถ 180 วัน
 
 `pickup_date` ห่างจาก `appointment_date` ได้ไม่เกิน 180 วันปฏิทิน: 180 วันผ่าน และ 181 วันขึ้นไปถูกปฏิเสธด้วย `KMO_BAD_REQUEST` (`P0001`). ระยะห่างคำนวณจากวันนัด ไม่ใช่วันปัจจุบัน. ด่านอยู่หลัง replay และการตรวจวันนัด/วันที่รับรถก่อนวันนัด แต่ก่อนนับวันทำงาน เพื่อปฏิเสธช่วงที่ยาวก่อน `generate_series` สแกนข้อมูล.
 
-T6 Phase A: migration นี้แก้ `create_booking` เพิ่มอีกชั้นจาก T3b. ลำดับ apply คือ T3 → T3b → T3c (`20261116110000_booking_rpc_pickup_horizon.sql`); rollback ย้อนลำดับ T3c → T3b → T3. ใบจองที่รับไปแล้วไม่ถูกตรวจย้อนหลัง.
+This follow-up migration adds another `create_booking` guard. Apply the migrations in order: `20261116090000_booking_rpc_hardening.sql`, `20261116100000_booking_rpc_followup_f8_f9.sql`, then `20261116110000_booking_rpc_pickup_horizon.sql`; roll them back in reverse order. Existing bookings are not checked retroactively.
 
-## T3b — F8/F9 follow-up
+## Follow-up migration
 
-Apply `20261116090000_booking_rpc_hardening.sql` (T3) first, then `20261116100000_booking_rpc_followup_f8_f9.sql` (T3b). The T3b migration removes pre-existing orphaned `booking_requests` before adding `booking_requests_job_id_fkey`; deleting a booking then cascades to its request row. Retrying that request ID creates a new booking (`replay:false`) with a newly allocated job ID because the counter never moves backwards. Calling `attach_booking_images` after the booking is deleted and before retry returns `KMO_REQUEST_NOT_FOUND`.
+Apply `20261116090000_booking_rpc_hardening.sql` first, then `20261116100000_booking_rpc_followup_f8_f9.sql`. The follow-up migration removes pre-existing orphaned `booking_requests` before adding `booking_requests_job_id_fkey`; deleting a booking then cascades to its request row. Retrying that request ID creates a new booking (`replay:false`) with a newly allocated job ID because the counter never moves backwards. Calling `attach_booking_images` after the booking is deleted and before retry returns `KMO_REQUEST_NOT_FOUND`.
 
 `generate_job_id` now allocates from the same counter as `kmo_next_job_id`. Its month uses Bangkok time, so on the first day of a month it switches at 00:00 Thailand time instead of waiting until 07:00. Each call consumes a sequence value even if the caller does not insert a booking, so job ID gaps can occur.
 
@@ -95,6 +95,6 @@ Apply `20261116090000_booking_rpc_hardening.sql` (T3) first, then `2026111610000
 
 `HOLIDAY_CONFLICT` behavior is unchanged: inserting a special holiday still notifies staff when it overlaps an already-booked appointment or pickup date. Existing bookings are not revalidated when a holiday is later added.
 
-**T6 Phase A warning:** this migration updates the T3 `create_booking` function, which has not been applied to the real system, and `generate_job_id`, which exists in the real system. Previously accepted bookings are not checked retroactively. The real function hashes were not checked before or after this offline migration (`UNVERIFIED`).
+**Deployment note:** this migration updates the `create_booking` function and `generate_job_id`. Previously accepted bookings are not checked retroactively. Function hashes were not checked before or after this offline migration (`UNVERIFIED`).
 
-Rollback T3b first with `20261116100000_booking_rpc_followup_f8_f9.down.sql`, then rollback T3 with `20261116090000_booking_rpc_hardening.down.sql`. The T3b rollback removes the FK and restores the baseline `generate_job_id` definition; T3 removes the counter and RPC objects.
+Roll back `20261116100000_booking_rpc_followup_f8_f9.down.sql` first, then `20261116090000_booking_rpc_hardening.down.sql`. The first rollback removes the FK and restores the baseline `generate_job_id` definition; the second removes the counter and RPC objects.

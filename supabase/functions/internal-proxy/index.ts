@@ -17,11 +17,10 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS, PUT, DELETE, PATCH",
 };
 
-// 🔒 LOCKED (CEO instruction 2026-08-28): this allowlist gates service_role access for the whole
-// shop. Do NOT add/remove/reorder entries, and do not widen a path's HTTP methods (see
-// isPathAllowed's GET-only carve-out for system_settings below), without asking the CEO first and
-// laying out the pros/cons/blast-radius. This is the exact policy that silently locked staff out
-// for 2 days (2026-08-26 → 08-28, see commits fdf6ff9/35582f5) — next time, ask before touching it.
+// SECURITY NOTE: This allowlist gates service_role access for the entire shop.
+// Keep its entries and order unchanged unless a reviewed change requires it. Do not widen
+// a path's HTTP methods without approval (see isPathAllowed's GET-only carve-out for
+// system_settings below). Review the impact before changing this access policy.
 const allowedPaths = [
   "orders",
   "bookings",
@@ -41,11 +40,10 @@ type StaffPasscodeVerifier = {
   saltHex: string;
   hashHex: string;
 };
-// ponytail: this is a PBKDF2 hash, one-way — if you rotate system_settings.staff_passcode_verifier,
-// the plaintext passcode CANNOT be recovered afterward. Update D:\AI-Workspace\.secrets\keys.txt
-// (KMO_STAFF_PASSCODE — also gates the separate staff-reply function's STAFF_PASSCODE secret, keep
-// both in sync) with the new value FIRST, or staff get locked out of admin-shop-config/
-// AdminOrderDashboard/bookingdashboard/vehicle-intake like 2026-08-26 → 2026-08-28.
+// The stored verifier is one-way; the plaintext passcode cannot be recovered.
+// Keep configured staff passcodes synchronized across the server-side services.
+// Store verifier material outside this repository.
+// A mismatch can prevent staff access to administration pages.
 const VERIFIER_SETTING_KEY = "staff_passcode_verifier";
 
 function hexToBytes(hex: string): Uint8Array {

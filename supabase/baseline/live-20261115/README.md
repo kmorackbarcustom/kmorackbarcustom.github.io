@@ -3,7 +3,7 @@
 สำเนานิยามจริงของฝั่งจอง+คิวผลิต ดึงแบบอ่านอย่างเดียว (Management API `read_only:true`) ก่อนแก้อะไรทั้งสิ้น
 ตาราง: bookings, holidays, production_allocations, orders · project ref `xfhpwxjywqgqefbncumm`
 
-- `functions.sql` function ใน schema public ที่อ้างถึง 4 ตารางนี้ / trigger เรียก / อยู่ในรายชื่อบรีฟ T1 (บรรทัดหัวบล็อก = owner, security definer, volatility, config, acl)
+- `functions.sql` function ใน schema public ที่อ้างถึง 4 ตารางนี้ / trigger เรียก (บรรทัดหัวบล็อก = owner, security definer, volatility, config, acl)
 - `tables.sql` คอลัมน์ · constraint · index · `policies-rls.sql` RLS + acl ตาราง + policy · `triggers.sql` trigger
 - `cron-jobs.md` ชื่อ+ตารางเวลา+active เท่านั้น (ไม่มี command)
 - `manifest.json` sha256 ของแต่ละบล็อกหลัง normalize (ตัดช่องว่างท้ายบรรทัด)
