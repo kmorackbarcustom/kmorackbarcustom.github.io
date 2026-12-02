@@ -179,3 +179,52 @@ Deno.test("internal proxy does not attach a renewed session to failed backend re
   assertEquals(response.headers.has("x-staff-session"), false);
   globalThis.fetch = originalFetch;
 });
+
+Deno.test("internal proxy preserves null-body statuses and response bodies", async () => {
+  setTestEnvironment();
+  const originalFetch = globalThis.fetch;
+  try {
+    for (
+      const auth of [
+        { "x-staff-key": "local-test-passcode" },
+        {
+          "x-staff-session": await issueStaffSessionTokenV2(
+            serviceRoleKey,
+            verifier.hashHex,
+            Date.now() - 25 * 24 * 60 * 60 * 1000,
+          ),
+        },
+      ]
+    ) {
+      for (const status of [204, 205, 304]) {
+        globalThis.fetch = async () => new Response(null, { status });
+        const response = await handleInternalProxy(
+          request("orders", auth, "PATCH"),
+          deps(),
+        );
+        assertEquals(response.status, status);
+        assertEquals(response.body, null);
+        if (status === 204 && "x-staff-session" in auth) {
+          assertEquals(response.headers.has("x-staff-session"), true);
+        }
+      }
+
+      for (
+        const [status, body] of [[200, "ok"], [400, "bad request"], [
+          500,
+          "server error",
+        ]] as const
+      ) {
+        globalThis.fetch = async () => new Response(body, { status });
+        const response = await handleInternalProxy(
+          request("orders", auth, "PATCH"),
+          deps(),
+        );
+        assertEquals(response.status, status);
+        assertEquals(await response.text(), body);
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

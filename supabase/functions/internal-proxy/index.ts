@@ -266,7 +266,10 @@ export async function handleInternalProxy(
       }
     }
 
-    const response = new Response(responseBody, {
+    const responseBodyForStatus = [204, 205, 304].includes(backendRes.status)
+      ? null
+      : responseBody;
+    const response = new Response(responseBodyForStatus, {
       status: backendRes.status,
       statusText: backendRes.statusText,
       headers: resHeaders,
