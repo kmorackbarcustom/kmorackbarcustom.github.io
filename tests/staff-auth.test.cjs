@@ -18,6 +18,21 @@ global.sessionStorage = {
 };
 const auth = require('../staff-auth.js');
 
+async function withCleanAuthState(run) {
+  const hadPrompt = Object.prototype.hasOwnProperty.call(global, 'prompt');
+  const previousPrompt = global.prompt;
+  local.clear();
+  session.clear();
+  try {
+    await run();
+  } finally {
+    local.clear();
+    session.clear();
+    if (hadPrompt) global.prompt = previousPrompt;
+    else delete global.prompt;
+  }
+}
+
 function response(status, body = {}, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers });
 }
@@ -292,4 +307,83 @@ test('all staff-auth pages use the shared session and never persist passcodes', 
     assert.doesNotMatch(source, /(?:localStorage|sessionStorage)\.setItem\([^\n]*(?:passcode|staffKey|staffKeyInput)/i, page);
     assert.doesNotMatch(source, /['"]x-staff-key['"]\s*:/, page);
   }
+});
+
+test('proxy 401 responses with current and legacy error text remain wrong-passcode errors', async () => {
+  await withCleanAuthState(async () => {
+    auth.configure({ baseUrl: 'https://example.test/internal-proxy', anonKey: 'public-key' });
+    for (const body of [
+      { error: 'Unauthorized' },
+      { error: 'Unauthorized: Invalid x-staff-key' },
+    ]) {
+      global.fetch = async () => response(401, body);
+      await assert.rejects(
+        auth.ensureSession({ value: 'synthetic' }, true),
+        { message: 'รหัสเข้าใช้งานไม่ถูกต้อง' },
+      );
+    }
+  });
+});
+
+test('other 401 and 403 responses report a stale page and preserve an existing session', async () => {
+  await withCleanAuthState(async () => {
+    auth.configure({ baseUrl: 'https://example.test/internal-proxy', anonKey: 'public-key' });
+    const cases = [
+      response(401, { message: 'Invalid JWT' }),
+      response(401, { code: 401 }),
+      new Response('', { status: 401 }),
+      new Response('<html>unauthorized</html>', { status: 401 }),
+      response(403, { message: 'Forbidden' }),
+    ];
+    for (const result of cases) {
+      local.set(auth.SESSION_KEY, 'existing-session');
+      global.fetch = async () => result;
+      await assert.rejects(
+        auth.ensureSession({ value: 'synthetic' }, true),
+        { message: 'ไม่ใช่รหัสผิด — หน้านี้เก่าหรือระบบใช้งานไม่ได้ กรุณาเปิดลิงก์ใหม่จากหน้าร้านแล้วลองอีกครั้ง' },
+      );
+      assert.equal(local.get(auth.SESSION_KEY), 'existing-session');
+    }
+  });
+});
+
+test('missing prompt and a prompt error report that the browser cannot show the passcode dialog', async () => {
+  await withCleanAuthState(async () => {
+    auth.configure({ baseUrl: 'https://example.test/internal-proxy', anonKey: 'public-key' });
+    for (const prompt of [undefined, () => { throw new Error('prompt unavailable'); }]) {
+      global.prompt = prompt;
+      await assert.rejects(
+        auth.ensureSession(null, true),
+        { message: 'เบราว์เซอร์นี้ไม่แสดงกล่องกรอกรหัส กรุณารีเฟรช หรือเปิดหน้านี้ด้วย Chrome' },
+      );
+    }
+  });
+});
+
+test('canceling the passcode prompt keeps the existing required-passcode message', async () => {
+  await withCleanAuthState(async () => {
+    auth.configure({ baseUrl: 'https://example.test/internal-proxy', anonKey: 'public-key' });
+    global.prompt = () => null;
+    await assert.rejects(
+      auth.ensureSession(null, true),
+      { message: 'ต้องกรอกรหัสเข้าใช้งาน' },
+    );
+  });
+});
+
+test('session endpoint server errors and network failures report that the system is not ready', async () => {
+  await withCleanAuthState(async () => {
+    auth.configure({ baseUrl: 'https://example.test/internal-proxy', anonKey: 'public-key' });
+    for (const fetch of [
+      async () => response(500, { error: 'Internal Server Error' }),
+      async () => response(429, { error: 'Too Many Requests' }),
+      async () => { throw new Error('network unavailable'); },
+    ]) {
+      global.fetch = fetch;
+      await assert.rejects(
+        auth.ensureSession({ value: 'synthetic' }, true),
+        { message: 'ระบบยังไม่พร้อม กรุณาลองใหม่อีกครั้ง' },
+      );
+    }
+  });
 });

@@ -77,25 +77,55 @@
   }
 
   function askForPasscode(input) {
-    let value = input?.value?.trim() || "";
-    if (!value && typeof root.prompt === "function") {
-      value = root.prompt("กรุณากรอกรหัสเข้าใช้งานร้าน KMO:") || "";
+    let value = typeof input?.value === "string" ? input.value.trim() : "";
+    if (!value) {
+      if (typeof root.prompt !== "function") {
+        throw new Error("เบราว์เซอร์นี้ไม่แสดงกล่องกรอกรหัส กรุณารีเฟรช หรือเปิดหน้านี้ด้วย Chrome");
+      }
+      try {
+        value = root.prompt("กรุณากรอกรหัสเข้าใช้งานร้าน KMO:") || "";
+      } catch {
+        throw new Error("เบราว์เซอร์นี้ไม่แสดงกล่องกรอกรหัส กรุณารีเฟรช หรือเปิดหน้านี้ด้วย Chrome");
+      }
     }
-    return value.trim();
+    return typeof value === "string" ? value.trim() : "";
   }
 
   async function issueSession(passcode, input) {
-    const response = await root.fetch(`${config.baseUrl}/auth/session`, {
-      method: "POST",
-      headers: {
-        apikey: config.anonKey,
-        Authorization: `Bearer ${config.anonKey}`,
-        "Content-Type": "application/json",
-        "x-staff-key": passcode,
-      },
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error("รหัสเข้าใช้งานไม่ถูกต้อง");
+    let response;
+    try {
+      response = await root.fetch(`${config.baseUrl}/auth/session`, {
+        method: "POST",
+        headers: {
+          apikey: config.anonKey,
+          Authorization: `Bearer ${config.anonKey}`,
+          "Content-Type": "application/json",
+          "x-staff-key": passcode,
+        },
+        cache: "no-store",
+      });
+    } catch {
+      throw new Error("ระบบยังไม่พร้อม กรุณาลองใหม่อีกครั้ง");
+    }
+    if (!response.ok) {
+      if (response.status >= 500 || response.status === 429) {
+        throw new Error("ระบบยังไม่พร้อม กรุณาลองใหม่อีกครั้ง");
+      }
+      let body = null;
+      try {
+        body = await response.json();
+      } catch { /* An unreadable response is not evidence of a wrong passcode. */ }
+      if (response.status === 401 || response.status === 403) {
+        if (
+          response.status === 401 &&
+          /^Unauthorized\b/i.test(String(body?.error ?? ""))
+        ) {
+          throw new Error("รหัสเข้าใช้งานไม่ถูกต้อง");
+        }
+        throw new Error("ไม่ใช่รหัสผิด — หน้านี้เก่าหรือระบบใช้งานไม่ได้ กรุณาเปิดลิงก์ใหม่จากหน้าร้านแล้วลองอีกครั้ง");
+      }
+      throw new Error("รหัสเข้าใช้งานไม่ถูกต้อง");
+    }
     const body = await response.json();
     const token = response.headers.get("x-staff-session") || body.session;
     if (!token) throw new Error("ไม่สามารถเริ่ม session ได้");
