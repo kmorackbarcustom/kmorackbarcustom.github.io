@@ -152,11 +152,11 @@ function getCartItems(meta) {
 }
 
 // ── BADGE ─────────────────────────────────────────────────────
-function Badge({ status }) {
+function Badge({ status, label }) {
   const c = STATUS_CONFIG[status] || STATUS_CONFIG.pending;
   return React.createElement("span", {
     style: { background: c.bg, color: c.color, border: `1px solid ${c.color}50`, borderRadius: 6, padding: "3px 9px", fontSize: 11, fontWeight: 700 }
-  }, c.label);
+  }, label || c.label);
 }
 
 // ── STAT CARD ─────────────────────────────────────────────────
@@ -449,7 +449,7 @@ function MechCard({ order, flag, onStatusChange }) {
       e("span", { style: { fontSize: 13, fontWeight: 800, color: "#94a3b8" } }, `×${order.unit}`),
       flag && chip(flag, "#f97316"),
       order.priority === "shopee" && chip("🛒 Shopee", "#f97316"),
-      e("span", { style: { marginLeft: "auto" } }, e(Badge, { status: order.status }))
+      e("span", { style: { marginLeft: "auto" } }, e(Badge, { status: order.status, label: order.status === "in_progress" ? "กำลังทำ" : "" }))
     ),
     car && e("div", { style: { fontSize: 14, color: "#e2e8f0", marginTop: 4 } }, car),
     e("div", { style: { fontSize: 13, color: "#94a3b8", marginTop: 2 } }, (items.join(", ") || "—") + (order.color ? ` · สี${order.color}` : "")),
