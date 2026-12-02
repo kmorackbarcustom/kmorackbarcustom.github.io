@@ -1,6 +1,6 @@
 # Mutation checks
 
-51/51 mutants made their mapped invariant fail.
+53/53 mutants made their mapped invariant fail.
 
 | Mutation | Result | Test evidence |
 |---|---|---|
@@ -44,6 +44,7 @@
 | CustomerOrder.html: CustomerOrder brace weight | RED | mutated source violates mapped invariant |
 | CustomerOrder.html: CustomerOrder other weight | RED | mutated source violates mapped invariant |
 | CustomerOrder.html: CustomerOrder stores and summarizes note outside items | RED | mutated source violates mapped invariant |
+| CustomerOrder.html: CustomerOrder review conditionally shows escaped submitted note | RED | mutated source violates mapped invariant |
 | CustomerOrder.html: CustomerOrder estimated date labels in both languages | RED | mutated source violates mapped invariant |
 | ShopeeOrder.html: ShopeeOrder rack weights | RED | mutated source violates mapped invariant |
 | ShopeeOrder.html: ShopeeOrder brace and other weights | RED | mutated source violates mapped invariant |
@@ -52,6 +53,7 @@
 | AdminOrderDashboard.html: AdminOrderDashboard missing Shopee deadline has no due-date fallback | RED | mutated source violates mapped invariant |
 | AdminOrderDashboard.html: AdminOrderDashboard shows missing deadline explicitly | RED | mutated source violates mapped invariant |
 | AdminOrderDashboard.html: AdminOrderDashboard conditionally shows ready date | RED | mutated source violates mapped invariant |
+| AdminOrderDashboard.html: AdminOrderDashboard owner details conditionally render unmasked note | RED | mutated source violates mapped invariant |
 | AdminOrderDashboard.html: AdminOrderDashboard displays deadline RPC errors | RED | mutated source violates mapped invariant |
 | AdminOrderDashboard.html: AdminOrderDashboard ready-stock button calls the approved RPC contract | RED | mutated source violates mapped invariant |
 | supabase/schedule_rpc.sql: schedule_rpc has transactional migration guard | RED | mutated source violates mapped invariant |

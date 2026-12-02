@@ -278,6 +278,7 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
           ["ช่องทาง", order.channel],
           ["การชำระ", order.payment_type === "deposit500" ? "มัดจำ 500 บาท" : order.payment_type === "deposit1000" ? "มัดจำ 1,000 บาท" : order.payment_type === "half" ? "มัดจำ 50%" : order.payment_type === "full" ? "เต็มจำนวน" : "—"],
           ["รายการ", items.join(", ") || "—"],
+          ...(order.note ? [["หมายเหตุ", order.note]] : []),
           ["เริ่มผลิต", fmt(order.start_date)],
           ...(order.ready_date ? [["ของเสร็จประมาณ", fmt(order.ready_date)]] : []),
           ["สร้างเมื่อ", fmtTime(order.created_at)],
