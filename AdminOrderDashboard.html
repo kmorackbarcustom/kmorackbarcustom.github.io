@@ -46,8 +46,10 @@ const SUPABASE_ANON_KEY = "sb_publishable_8sBSio03fAXOoBK3inSnSQ_gTXsEVGT";
 async function fetchWithProxy(endpoint, options = {}) {
   let staffKey = localStorage.getItem("kmo_staff_key");
   if (!staffKey) {
-    staffKey = prompt("กรุณากรอกรหัสผ่านเข้าใช้งานร้าน KMO:");
-    if (staffKey) localStorage.setItem("kmo_staff_key", staffKey);
+    // บางเบราว์เซอร์ (เช่นในแอป LINE) ไม่รองรับ prompt() — แยกข้อความออกจาก "รหัสผิด"
+    try { staffKey = prompt("กรุณากรอกรหัสผ่านเข้าใช้งานร้าน KMO:"); } catch { staffKey = null; }
+    if (!staffKey) throw new Error("ยังไม่ได้กรอกรหัส หรือเบราว์เซอร์นี้ไม่แสดงกล่องกรอกรหัส กรุณารีเฟรช หรือเปิดหน้านี้ด้วย Chrome");
+    localStorage.setItem("kmo_staff_key", staffKey);
   }
 
   const res = await fetch(`${SUPABASE_URL}/functions/v1/internal-proxy/${endpoint}`, {
@@ -62,9 +64,16 @@ async function fetchWithProxy(endpoint, options = {}) {
   });
 
   if (res.status === 401) {
-    localStorage.removeItem("kmo_staff_key");
-    alert("รหัสผ่านร้านไม่ถูกต้อง กรุณารีเฟรชหน้าจอใหม่เพื่อลองอีกครั้ง");
-    throw new Error("Unauthorized");
+    // 401 มี 2 สาเหตุ: proxy ปฏิเสธรหัสร้าน (error มีคำว่า x-staff-key) กับด่านหน้า Supabase ปฏิเสธ key ของหน้า (หน้าเก่า/key หมดอายุ)
+    let detail = "";
+    try { const b = await res.clone().json(); detail = String(b?.error || b?.message || b?.msg || b?.code || ""); } catch {}
+    if (/x-staff-key/i.test(detail)) {
+      localStorage.removeItem("kmo_staff_key");
+      alert("รหัสผ่านร้านไม่ถูกต้อง กรุณารีเฟรชหน้าจอใหม่เพื่อลองอีกครั้ง");
+      throw new Error("รหัสผ่านร้านไม่ถูกต้อง กรุณารีเฟรชแล้วกรอกใหม่");
+    }
+    // ไม่ลบรหัสที่จำไว้: รหัสไม่ได้ผิด
+    throw new Error(`ไม่ใช่รหัสผิด — หน้านี้เก่าหรือ key ของระบบใช้ไม่ได้ กรุณาเปิดลิงก์ใหม่จาก kmorackbarcustom.github.io แล้วลองอีกครั้ง [401 ${detail.slice(0, 80)}]`);
   }
   return res;
 }
