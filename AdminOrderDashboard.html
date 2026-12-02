@@ -28,6 +28,7 @@
       .uid-col { display: none !important; }
       .order-row { flex-wrap: wrap !important; padding: 10px 12px !important; gap: 6px !important; }
       .order-id-cell { width: 100% !important; min-width: unset !important; }
+      .pad-wrap { padding-left: 12px !important; padding-right: 12px !important; }
     }
   </style>
 </head>
@@ -406,8 +407,114 @@ function UidMatchPanel({ orders, onRefresh }) {
   );
 }
 
+// ── MECHANIC VIEW (มุมมองช่าง) ─────────────────────────────────
+// ซ่อนข้อมูลลูกค้า/ราคา/UID บนหน้าจอเท่านั้น (รหัสร้านใช้ร่วมกัน ไม่ใช่การกันสิทธิ์จริง)
+const VIEW_KEY = "kmo_admin_view";
+const SEEN_KEY = "kmo_mech_last_seen";
+// ponytail: อ่านเวลาเปิดล่าสุดครั้งเดียวตอนโหลดหน้า ป้ายใหม่/เปลี่ยนจึงค้างจนเปิดหน้าครั้งหน้า
+const seenAtMs = Date.parse(localStorage.getItem(SEEN_KEY) || "") || null;
+localStorage.setItem(SEEN_KEY, new Date().toISOString());
+
+const dayDiff = (key) => Math.round((Date.parse(todayKey()) - Date.parse(key)) / 86400000);
+const firstName = (n) => String(n || "").trim().split(/\s+/)[0] || "—";
+// หมายเหตุเป็นข้อความอิสระ อาจมีเบอร์โทร → ปิดเบอร์ (ราคา/LINE ในข้อความกรองไม่ได้ทั้งหมด)
+const maskPhone = (s) => String(s).replace(/0\d[\d -]{7,}\d/g, "•••");
+const deliveryLabel = (t) => !t ? "" : t === "pickup" ? "🚶 มารับเอง" : "📦 ส่งพัสดุ";
+
+function MechCard({ order, flag, onStatusChange }) {
+  const [saving, setSaving] = useState(false);
+  const e = React.createElement;
+  const due = effectiveDueDate(order);
+  const late = due ? dayDiff(due) : null;
+  const isStart = order.status === "pending";
+  const items = Array.isArray(order.items) ? order.items : [];
+  const car = `${order.brand || ""} ${order.model || ""}`.trim();
+  const chip = (text, color) => e("span", { style: { background: color + "20", border: `1px solid ${color}60`, color, borderRadius: 6, padding: "2px 7px", fontSize: 11, fontWeight: 800 } }, text);
+
+  const act = async () => {
+    if (!isStart && !confirm(`ยืนยัน: งานของ ${firstName(order.customer_name)} ทำเสร็จแล้ว?`)) return;
+    setSaving(true);
+    try { await onStatusChange(order.id, isStart ? "in_progress" : "done"); }
+    catch (err) { alert(err.message); }
+    finally { setSaving(false); }
+  };
+
+  return e("div", { style: {
+    background: "#0d1929", borderRadius: 12, padding: "12px 14px", marginBottom: 8,
+    border: `1px solid ${late > 0 ? "#ef444460" : "#1e2d3d"}`,
+    borderLeft: `4px solid ${late > 0 ? "#ef4444" : isStart ? "#f59e0b" : "#3b82f6"}`,
+  } },
+    e("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+      e("span", { style: { fontSize: 17, fontWeight: 800, color: "#fff" } }, firstName(order.customer_name)),
+      e("span", { style: { fontSize: 13, fontWeight: 800, color: "#94a3b8" } }, `×${order.unit}`),
+      flag && chip(flag, "#f97316"),
+      order.priority === "shopee" && chip("🛒 Shopee", "#f97316"),
+      e("span", { style: { marginLeft: "auto" } }, e(Badge, { status: order.status }))
+    ),
+    car && e("div", { style: { fontSize: 14, color: "#e2e8f0", marginTop: 4 } }, car),
+    e("div", { style: { fontSize: 13, color: "#94a3b8", marginTop: 2 } }, (items.join(", ") || "—") + (order.color ? ` · สี${order.color}` : "")),
+    e("div", { style: { fontSize: 12, color: "#64748b", marginTop: 6, display: "flex", gap: 10, flexWrap: "wrap" } },
+      due && e("span", { style: { fontWeight: 700, color: late > 0 ? "#ef4444" : late === 0 ? "#f59e0b" : "#64748b" } },
+        late > 0 ? `เลยกำหนด ${late} วัน` : late === 0 ? "ครบวันนี้" : `ครบ ${fmt(due)}`),
+      deliveryLabel(order.delivery_type) && e("span", null, deliveryLabel(order.delivery_type))
+    ),
+    order.note && e("div", { style: { fontSize: 12, color: "#cbd5e1", background: "#151f2e", borderRadius: 8, padding: "6px 10px", marginTop: 8, whiteSpace: "pre-wrap", wordBreak: "break-word" } }, maskPhone(order.note)),
+    e("button", { onClick: act, disabled: saving, style: {
+      width: "100%", minHeight: 48, marginTop: 10, border: "none", borderRadius: 10,
+      fontSize: 16, fontWeight: 800, color: "#fff", background: isStart ? "#3b82f6" : "#22c55e", opacity: saving ? .5 : 1,
+    } }, saving ? "..." : isStart ? "▶ เริ่มทำ" : "✔ เสร็จ")
+  );
+}
+
+function MechanicView({ orders, loading, error, onStatusChange }) {
+  const [open, setOpen] = useState({});
+  const [mine, setMine] = useState({});
+  const e = React.createElement;
+  const today = todayKey();
+
+  // กลุ่ม: เลยกำหนด (รวมทุกวัน) → วันนี้ → วันถัดๆ ไป (ยุบ) → ไม่มีกำหนด · ลำดับตาม sortOrdersForQueue
+  const groups = new Map();
+  sortOrdersForQueue(orders.filter(o => o.status === "pending" || o.status === "in_progress")).forEach(o => {
+    const d = effectiveDueDate(o);
+    const k = !d ? "none" : d < today ? "overdue" : d;
+    groups.set(k, [...(groups.get(k) || []), o]);
+  });
+
+  const flagOf = (o) => !seenAtMs || mine[o.id] ? null
+    : Date.parse(o.created_at) > seenAtMs ? "ใหม่"
+    : Date.parse(o.updated_at) > seenAtMs ? "เปลี่ยน" : null;
+  // งานที่ช่างกดเองไม่ขึ้นป้ายของตัวเอง (ตั้งก่อนเรียก เพื่อไม่ให้ป้ายแว้บตอนรีโหลด)
+  const change = (id, s) => { setMine(m => ({ ...m, [id]: true })); return onStatusChange(id, s); };
+
+  if (loading && !orders.length) return e("div", { style: { textAlign: "center", padding: "60px 0", color: "#4a6080" } }, "กำลังโหลดข้อมูล...");
+  if (!groups.size) return error ? null : e("div", { style: { textAlign: "center", padding: "60px 0", color: "#4a6080" } }, e("div", { style: { fontSize: 32, marginBottom: 8 } }, "🎉"), "ไม่มีงานค้าง");
+
+  return e("div", null, ...[...groups].map(([k, list]) => {
+    const fixed = k === "overdue" || k === today || k === "none";
+    const label = k === "overdue" ? "🔴 เลยกำหนด" : k === today ? "📌 วันนี้" : k === "none" ? "ยังไม่มีกำหนด"
+      : (dayDiff(k) === -1 ? "พรุ่งนี้ · " : "") + new Date(k).toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "short" });
+    const color = k === "overdue" ? "#ef4444" : "#94a3b8";
+    const head = `${label} · ${list.length} งาน`;
+    return e("div", { key: k, style: { marginBottom: 14 } },
+      fixed
+        ? e("div", { style: { fontSize: 13, fontWeight: 800, color, margin: "0 2px 8px" } }, head)
+        : e("button", { onClick: () => setOpen(o => ({ ...o, [k]: !o[k] })), style: {
+            width: "100%", textAlign: "left", background: "#0d1929", border: "1px solid #1e2d3d", borderRadius: 10,
+            padding: "12px 14px", fontSize: 13, fontWeight: 800, color, marginBottom: open[k] ? 8 : 0,
+          } }, `${open[k] ? "▲" : "▼"} ${head}`),
+      (fixed || open[k]) && list.map(o => e(MechCard, { key: o.id, order: o, flag: flagOf(o), onStatusChange: change }))
+    );
+  }));
+}
+
 // ── MAIN DASHBOARD ────────────────────────────────────────────
 function AdminDashboard() {
+  const [view, setView] = useState(() => localStorage.getItem(VIEW_KEY) === "owner" ? "owner" : "mechanic");
+  const switchView = () => {
+    const v = view === "owner" ? "mechanic" : "owner";
+    localStorage.setItem(VIEW_KEY, v);
+    setView(v);
+  };
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -417,8 +524,11 @@ function AdminDashboard() {
   const [scheduleHealth, setScheduleHealth] = useState([]);
   const e = React.createElement;
 
-  const loadOrders = useCallback(async () => {
-    setLoading(true); setError(null);
+  // silent === true = รีเฟรชเงียบ (ไม่หมุนทั้งหน้า) · onClick ส่ง event เข้ามาจึงเช็ก === true
+  const loadOrders = useCallback(async (silent) => {
+    if (silent === true && !localStorage.getItem("kmo_staff_key")) return;
+    if (silent !== true) setLoading(true);
+    setError(null);
     try {
       const [data, health] = await Promise.all([fetchOrders(), fetchScheduleHealth()]);
       const visibleHealth = (Array.isArray(health) ? health : []).filter(h => String(h.work_date) >= todayKey());
@@ -431,15 +541,17 @@ function AdminDashboard() {
 
   useEffect(() => { loadOrders(); }, [loadOrders]);
 
-  // Auto-refresh ทุก 30 นาที
+  // Auto-refresh เงียบ: มุมมองช่างทุก 60 วิ · เจ้าของทุก 30 นาที · ข้ามตอนซ่อนแท็บ แล้วรีเฟรชทันทีที่กลับมา
   useEffect(() => {
-    const interval = setInterval(() => { loadOrders(); }, 30 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [loadOrders]);
+    const tick = () => { if (!document.hidden) loadOrders(true); };
+    const interval = setInterval(tick, (view === "mechanic" ? 60 : 30 * 60) * 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(interval); document.removeEventListener("visibilitychange", tick); };
+  }, [loadOrders, view]);
 
   const handleStatusChange = async (id, newStatus) => {
     await updateOrderStatus(id, newStatus);
-    await loadOrders();
+    await loadOrders(true);
   };
   const handleShopeeOverride = async (id, newDate) => {
     await updateShopeeDeadline(id, newDate);
@@ -479,24 +591,26 @@ function AdminDashboard() {
   return e("div", { style: { fontFamily: "'DM Sans', sans-serif", background: "#070e1a", minHeight: "100vh", color: "#e2e8f0" } },
 
     // Header
-    e("div", { style: { background: "#0d1929", borderBottom: "1px solid #1e2d3d", padding: "14px 24px", display: "flex", alignItems: "center", justifyContent: "space-between" } },
+    e("div", { className: "pad-wrap", style: { background: "#0d1929", borderBottom: "1px solid #1e2d3d", padding: "14px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
       e("div", null,
         e("div", { style: { fontSize: 10, color: "#f97316", fontWeight: 800, letterSpacing: 2, textTransform: "uppercase" } }, "KMO RACKBAR CUSTOM"),
-        e("h1", { style: { fontFamily: "'Syne', sans-serif", fontSize: 18, margin: 0, color: "#fff" } }, "Admin Dashboard")
+        e("h1", { style: { fontFamily: "'Syne', sans-serif", fontSize: 18, margin: 0, color: "#fff" } }, view === "mechanic" ? "คิวช่าง" : "Admin Dashboard")
       ),
       e("div", { style: { display: "flex", gap: 8, alignItems: "center" } },
-        stats.shopee > 0 && e("div", { style: { background: "#f9731418", border: "1px solid #f9731440", borderRadius: 8, padding: "5px 10px", fontSize: 11, color: "#f97316", fontWeight: 700 } },
+        view === "owner" && stats.shopee > 0 && e("div", { style: { background: "#f9731418", border: "1px solid #f9731440", borderRadius: 8, padding: "5px 10px", fontSize: 11, color: "#f97316", fontWeight: 700 } },
           `🛒 Shopee ${stats.shopee} งาน`
         ),
-        e("a", { href: "admin-line-reply.html", style: { background: "#f9731418", border: "1px solid #f9731440", borderRadius: 8, padding: "6px 12px", fontSize: 11, color: "#f97316", fontWeight: 700, textDecoration: "none" } }, "Inbox LINE"),
+        view === "owner" && e("a", { href: "admin-line-reply.html", style: { background: "#f9731418", border: "1px solid #f9731440", borderRadius: 8, padding: "6px 12px", fontSize: 11, color: "#f97316", fontWeight: 700, textDecoration: "none" } }, "Inbox LINE"),
         e("button", { onClick: loadOrders, disabled: loading, style: { background: "#151f2e", border: "1px solid #1e2d3d", borderRadius: 8, padding: "6px 12px", fontSize: 11, color: "#64748b", display: "flex", alignItems: "center", gap: 6 } },
           e("span", { style: { display: "inline-block", animation: loading ? "spin 1s linear infinite" : "none" } }, "↻"),
           lastRefresh ? `อัปเดต ${lastRefresh.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}` : "โหลด"
-        )
+        ),
+        e("button", { onClick: switchView, style: { background: "transparent", border: "1px solid #1e2d3d", borderRadius: 8, padding: "6px 10px", fontSize: 11, color: "#64748b" } },
+          view === "owner" ? "มุมมองช่าง" : "เจ้าของ")
       )
     ),
 
-    e("div", { style: { padding: "18px 24px", maxWidth: 1100, margin: "0 auto" } },
+    e("div", { className: "pad-wrap", style: { padding: "18px 24px", maxWidth: view === "mechanic" ? 640 : 1100, margin: "0 auto" } },
 
       // Error
       error && e("div", { style: { background: "#ef444418", border: "1px solid #ef444440", borderRadius: 10, padding: "12px 16px", marginBottom: 16, color: "#ef4444", fontSize: 13 } },
@@ -504,6 +618,9 @@ function AdminDashboard() {
         e("button", { onClick: loadOrders, style: { background: "none", border: "none", color: "#f97316", cursor: "pointer", fontSize: 13, fontWeight: 700 } }, "ลองใหม่")
       ),
 
+      view === "mechanic"
+      ? e(MechanicView, { orders, loading, error, onStatusChange: handleStatusChange })
+      : e(React.Fragment, null,
       // Stats
       e("div", { className: "stat-wrap", style: { display: "flex", gap: 8, marginBottom: 18, flexWrap: "wrap" } },
         e(StatCard, { label: "ทั้งหมด",     value: loading ? "—" : stats.total }),
@@ -566,6 +683,7 @@ function AdminDashboard() {
                   e(OrderCard, { key: o.id, order: o, onStatusChange: handleStatusChange, onShopeeOverride: handleShopeeOverride, scheduleHealth: healthByDate })
                 )
               )
+      )
     )
   );
 }
