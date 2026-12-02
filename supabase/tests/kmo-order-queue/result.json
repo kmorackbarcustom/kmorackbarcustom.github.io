@@ -1,6 +1,6 @@
 {
-  "total": 187,
-  "passed": 187,
+  "total": 190,
+  "passed": 190,
   "failed": 0,
   "results": [
     {
@@ -311,7 +311,7 @@
     {
       "name": "definer audit trigger writes for orders updater without audit grant",
       "passed": true,
-      "detail": "[{\"id\":\"87bdd533-6519-406a-9441-b92f6ab32c54\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"status\",\"old_value\":null,\"new_value\":\"pending\",\"changed_at\":\"2026-12-02T23:42:56.0518+07:00\",\"actor\":\"postgres\",\"source\":\"form\"}, {\"id\":\"a2b2fce8-97b2-4604-9a8d-7fa749d1e577\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"start_date\",\"old_value\":null,\"new_value\":\"2026-12-09\",\"changed_at\":\"2026-12-02T23:42:56.0518+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"83f086a5-3efa-4fe5-8262-38d079082833\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"due_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T23:42:56.0518+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"23684c66-b12e-40bc-afb0-b983e98cc528\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"ready_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T23:42:56.0518+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"6d02c21e-1d4b-4e9a-99b2-d211966ab349\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"unit\",\"old_value\":null,\"new_value\":\"1.0\",\"changed_at\":\"2026-12-02T23:42:56.0518+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"53e8b3bf-ddcf-441a-bded-db6bc8278eba\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"start_date\",\"old_value\":\"2026-12-09\",\"new_value\":\"2026-12-10\",\"changed_at\":\"2026-12-02T23:42:56.293739+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"c52e87fb-3fd5-4601-b780-c518dd0c5298\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"due_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T23:42:56.293739+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"686cf622-a0cd-4a9b-9454-7a5248d6fb8b\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"ready_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T23:42:56.293739+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"8a102642-fd9e-406a-a6b4-c44bed15fc65\",\"order_id\":\"425fc912-cb0d-4af4-9c77-80560966b882\",\"field\":\"status\",\"old_value\":\"pending\",\"new_value\":\"in_progress\",\"changed_at\":\"2026-12-02T23:42:56.666468+07:00\",\"actor\":\"postgres (limited_writer)\",\"source\":\"unknown\"}]"
+      "detail": "[{\"id\":\"a3044087-7ddd-4bbd-a0f2-ca6b878be10d\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"status\",\"old_value\":null,\"new_value\":\"pending\",\"changed_at\":\"2026-12-02T23:44:03.297167+07:00\",\"actor\":\"postgres\",\"source\":\"form\"}, {\"id\":\"a6a67219-9ea2-48fc-bafe-16fa3e45ffae\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"start_date\",\"old_value\":null,\"new_value\":\"2026-12-09\",\"changed_at\":\"2026-12-02T23:44:03.297167+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"3284e9a5-ed4c-4a1e-aceb-294c8e0c3c68\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"due_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T23:44:03.297167+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"15cf60b8-cbea-405f-aba2-966f1de35ee6\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"ready_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T23:44:03.297167+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"bfbc6314-0a57-4d2a-ae80-d7923ef461fe\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"unit\",\"old_value\":null,\"new_value\":\"1.0\",\"changed_at\":\"2026-12-02T23:44:03.297167+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"85da7e7f-fb23-4f4e-a2c1-1e6d198a10ce\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"start_date\",\"old_value\":\"2026-12-09\",\"new_value\":\"2026-12-10\",\"changed_at\":\"2026-12-02T23:44:03.560287+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"3db5a028-cbac-4638-841e-48e019c56813\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"due_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T23:44:03.560287+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"d69d1834-3080-43cf-8645-df8bc84f23e5\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"ready_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T23:44:03.560287+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"3153d0e3-657c-4dc5-926b-294b9a9a1999\",\"order_id\":\"88848b76-479a-41cb-864f-8c10554ba3f2\",\"field\":\"status\",\"old_value\":\"pending\",\"new_value\":\"in_progress\",\"changed_at\":\"2026-12-02T23:44:03.967602+07:00\",\"actor\":\"postgres (limited_writer)\",\"source\":\"unknown\"}]"
     },
     {
       "name": "events and audit RLS grants are restricted",
@@ -619,6 +619,16 @@
       "detail": "mutated source violates mapped invariant"
     },
     {
+      "name": "source invariant: AdminOrderDashboard ready-stock button calls the approved RPC contract",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard ready-stock button calls the approved RPC contract",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
       "name": "source invariant: schedule_rpc has transactional migration guard",
       "passed": true,
       "detail": ""
@@ -870,6 +880,11 @@
     },
     {
       "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard displays deadline RPC errors",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard ready-stock button calls the approved RPC contract",
       "passed": true,
       "detail": "mutated source violates mapped invariant"
     },

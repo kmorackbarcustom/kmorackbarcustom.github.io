@@ -1,6 +1,6 @@
 # Mutation checks
 
-50/50 mutants made their mapped invariant fail.
+51/51 mutants made their mapped invariant fail.
 
 | Mutation | Result | Test evidence |
 |---|---|---|
@@ -53,4 +53,5 @@
 | AdminOrderDashboard.html: AdminOrderDashboard shows missing deadline explicitly | RED | mutated source violates mapped invariant |
 | AdminOrderDashboard.html: AdminOrderDashboard conditionally shows ready date | RED | mutated source violates mapped invariant |
 | AdminOrderDashboard.html: AdminOrderDashboard displays deadline RPC errors | RED | mutated source violates mapped invariant |
+| AdminOrderDashboard.html: AdminOrderDashboard ready-stock button calls the approved RPC contract | RED | mutated source violates mapped invariant |
 | supabase/schedule_rpc.sql: schedule_rpc has transactional migration guard | RED | mutated source violates mapped invariant |

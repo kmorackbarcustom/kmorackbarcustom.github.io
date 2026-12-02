@@ -186,6 +186,8 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
   const [shopeeDate, setShopeeDate] = useState(order.shopee_deadline || "");
   const [saving, setSaving] = useState(false);
   const [deadlineError, setDeadlineError] = useState("");
+  const [readyStockError, setReadyStockError] = useState("");
+  const isClosed = ["done", "completed", "cancelled", "canceled"].includes(String(order.status || "").toLowerCase());
 
   const handleStatus = async (newStatus) => {
     setSaving(true);
@@ -203,6 +205,19 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
       setEditDeadline(false);
     } catch (e) { setDeadlineError(e.message || "แก้วันส่งไม่สำเร็จ"); }
     finally { setSaving(false); }
+  };
+
+  const handleMarkReadyStock = async () => {
+    if (!confirm("ยืนยันว่าออเดอร์นี้มีของพร้อมส่งแล้ว?")) return;
+    setSaving(true);
+    setReadyStockError("");
+    try {
+      await rpc("kmo_order_mark_ready_stock", { p_order: order.id, p_actor: "admin-dashboard" });
+      window.location.reload();
+    } catch (err) {
+      setReadyStockError(err.message || "บันทึกสถานะของพร้อมส่งไม่สำเร็จ");
+      setSaving(false);
+    }
   };
 
   const items = Array.isArray(order.items) ? order.items : [];
@@ -248,6 +263,7 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
         )
       ),
       e(Badge, { status: order.status }),
+      order.ready_stock && e("span", { style: { background: "#22c55e18", border: "1px solid #22c55e50", borderRadius: 6, padding: "3px 7px", color: "#22c55e", fontSize: 10, fontWeight: 800 } }, "ของพร้อมส่ง"),
       dayHealth && e("span", { title: `เกิน ${dayHealth.over_units} units`, style: { background: "#ef444418", border: "1px solid #ef444450", borderRadius: 6, padding: "3px 7px", color: "#ef4444", fontSize: 10, fontWeight: 800 } }, "OVER"),
       e("span", { style: { color: "#4a6080", fontSize: 12 } }, expanded ? "▲" : "▼")
     ),
@@ -318,6 +334,8 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
             )
       ),
       deadlineError && e("div", { role: "alert", style: { color: "#fecaca", background: "#ef444418", border: "1px solid #ef444440", borderRadius: 8, padding: "8px 10px", marginTop: -4, marginBottom: 10, fontSize: 12 } }, deadlineError),
+      !isClosed && !order.ready_stock && e("button", { onClick: handleMarkReadyStock, disabled: saving, style: { marginTop: 10, width: "100%", background: "#22c55e18", border: "1px solid #22c55e50", borderRadius: 8, padding: "8px 12px", color: "#22c55e", fontSize: 12, fontWeight: 700, opacity: saving ? .5 : 1 } }, saving ? "..." : "✓ ของพร้อมส่ง"),
+      readyStockError && e("div", { role: "alert", style: { color: "#fecaca", background: "#ef444418", border: "1px solid #ef444440", borderRadius: 8, padding: "8px 10px", marginTop: 8, fontSize: 12 } }, readyStockError),
 
       // Status buttons
       e("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },

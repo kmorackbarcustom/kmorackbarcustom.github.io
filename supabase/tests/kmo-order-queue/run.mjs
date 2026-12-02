@@ -410,6 +410,7 @@ try {
     {name:'AdminOrderDashboard shows missing deadline explicitly',file:'AdminOrderDashboard.html',probe:s=>s.includes('ยังไม่กรอกวันต้องส่ง'),mutate:s=>s.replace('ยังไม่กรอกวันต้องส่ง','ยังไม่ได้กำหนด')},
     {name:'AdminOrderDashboard conditionally shows ready date',file:'AdminOrderDashboard.html',probe:s=>s.includes('...(order.ready_date ? [["ของเสร็จประมาณ", fmt(order.ready_date)]] : [])'),mutate:s=>s.replace('...(order.ready_date ? [["ของเสร็จประมาณ", fmt(order.ready_date)]] : [])','')},
     {name:'AdminOrderDashboard displays deadline RPC errors',file:'AdminOrderDashboard.html',probe:s=>s.includes('deadlineError && e("div", { role: "alert"'),mutate:s=>s.replace('deadlineError && e("div", { role: "alert"','false && e("div", { role: "alert"')},
+    {name:'AdminOrderDashboard ready-stock button calls the approved RPC contract',file:'AdminOrderDashboard.html',probe:s=>s.includes('rpc("kmo_order_mark_ready_stock", { p_order: order.id, p_actor: "admin-dashboard" })')&&s.includes('if (!confirm(')&&s.includes('!isClosed && !order.ready_stock')&&s.includes('readyStockError && e("div", { role: "alert"'),mutate:s=>s.replace('rpc("kmo_order_mark_ready_stock"','rpc("update_order_status"')},
     {name:'schedule_rpc has transactional migration guard',file:'supabase/schedule_rpc.sql',probe:s=>s.startsWith('begin;\ndo $$')&&s.includes("to_regprocedure('public.kmo_order_replan()') is not null")&&s.trimEnd().endsWith('commit;'),mutate:s=>s.replace("to_regprocedure('public.kmo_order_replan()') is not null","false")},
   ];
   for(const c of uiCases){
