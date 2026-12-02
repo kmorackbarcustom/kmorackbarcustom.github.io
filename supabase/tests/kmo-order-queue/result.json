@@ -1,0 +1,407 @@
+{
+  "total": 80,
+  "passed": 80,
+  "failed": 0,
+  "results": [
+    {
+      "name": "migration applies twice",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "POSIX-style separators and CRLF source are portable",
+      "passed": true,
+      "detail": "same migration read through slash path; first application used CRLF input"
+    },
+    {
+      "name": "item weights sum to 2.0",
+      "passed": true,
+      "detail": "{\"units\": 2.00, \"unknown_items\": []}"
+    },
+    {
+      "name": "most conservative keyword wins (rack + extra bar = 0.5)",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "unknown and empty item labels use 0.5",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Tuesday excluded and holiday excluded",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "holiday skipped by workday add",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Wednesday production has Saturday ready date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "exact-cap mixed job is allocated one day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready date is third workday after final production day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "1.25 units split one plus one quarter across two days",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "all future allocations stay at or under 1.0",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "no Tuesday or holiday allocation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "production skips configured holiday",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer orders are FIFO",
+      "passed": true,
+      "detail": "2026-12-09 then 2026-12-10"
+    },
+    {
+      "name": "Shopee receives capacity before customer",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer outside Shopee collision keeps its position",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer due date tracks ready date and due shift event exists",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee placement does not exceed cap",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "missing Shopee deadline never uses due_date and warns",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer position is retained across a closed Tuesday gap",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer does not retain a holiday allocation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "same order with allocation today is frozen",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "all four completed/canceled statuses release future allocation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "in progress allocation stays fixed and missing allocation stays unplaced",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer wrapper returns legacy JSON keys",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer wrapper created queued normal order; actor spoof rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer wrapper creates allocation through central path",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee wrapper returns legacy keys, ignores ready flag, and sets literal channel and priority",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "replan is idempotent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "audit ignores updates with no field change",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "definer audit trigger writes for orders updater without audit grant",
+      "passed": true,
+      "detail": "[{\"id\":\"64061df9-f7f1-47b8-a149-c079abdad91a\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"status\",\"old_value\":null,\"new_value\":\"pending\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"form\"}, {\"id\":\"e3275541-6c2d-4a93-b6d6-3e9fac3bdf87\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"start_date\",\"old_value\":null,\"new_value\":\"2026-12-09\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"0be4142d-e5e2-4c82-b46b-74891fcb38c9\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"due_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"425d8d1e-75a3-4129-81ee-5e0d1b13329a\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"ready_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"1c2d4fee-07d7-48eb-a859-e37c1294acad\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"unit\",\"old_value\":null,\"new_value\":\"1.0\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"74e3518d-d2ef-4140-8c00-d48aec86c1bb\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"start_date\",\"old_value\":\"2026-12-09\",\"new_value\":\"2026-12-10\",\"changed_at\":\"2026-12-02T21:09:41.742047+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"8f53dee7-4ff3-4e79-9c41-d4379c3e1dd8\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"due_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T21:09:41.742047+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"87357acd-9499-4e4e-b7a9-a85f03439135\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"ready_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T21:09:41.742047+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"273299b1-faa8-4153-abde-cde6b8bf3f1e\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"status\",\"old_value\":\"pending\",\"new_value\":\"in_progress\",\"changed_at\":\"2026-12-02T21:09:42.10165+07:00\",\"actor\":\"postgres (limited_writer)\",\"source\":\"unknown\"}]"
+    },
+    {
+      "name": "events and audit RLS grants are restricted",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "new RPC grant matrix is service-role only and legacy execute grants remain",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "anon cannot invoke replan",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "anon cannot write allocation or queue internals",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "authenticated cannot invoke replan",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "authenticated cannot write allocation or queue internals",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "pickup options start on or after ready date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "pickup before ready is rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "third pickup customer per day rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Tuesday and holiday are omitted from pickup choices",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "holiday is omitted from pickup choices",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready stock has no allocation and ready today",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mark-ready releases future load and does not advance other customer",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mark-ready is idempotent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "anon cannot mark ready stock",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "in-progress future-only allocation cannot be marked ready",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "order with allocation today cannot be marked ready",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready-stock pickup remains available when mechanic load is full",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready-stock pickup can book fully-loaded workday",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "queue move past reserved pickup day creates conflict without deleting appointment",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "unknown items warn and use 0.5 units; early request creates event",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "resolved warnings receive timestamp on later replan",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "service submit accepts ready stock and returns same-day readiness",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "non-pickup order gets no options",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "audit trigger records changed delivery type",
+      "passed": true,
+      "detail": "1"
+    },
+    {
+      "name": "synthetic production-like dry run completed",
+      "passed": true,
+      "detail": "[{\"shopee_order_id\":\"MOCK-SHP-1\",\"work_days\":[\"2026-12-04\"],\"ready_date\":\"2026-12-07\",\"warnings\":[\"shopee_late\"]},{\"shopee_order_id\":\"MOCK-SHP-2\",\"work_days\":[\"2026-12-05\"],\"ready_date\":\"2026-12-09\",\"warnings\":[\"shopee_late\"]},{\"shopee_order_id\":\"MOCK-SHP-3\",\"work_days\":[\"2026-12-06\"],\"ready_date\":\"2026-12-10\",\"warnings\":[\"shopee_missing_deadline\"]},{\"shopee_order_id\":\"MOCK-SHP-4\",\"work_days\":[\"2026-12-07\"],\"ready_date\":\"2026-12-11\",\"warnings\":[\"shopee_missing_deadline\"]}]"
+    },
+    {
+      "name": "mutation: capacity 1.0 to 1.5",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: remove Tuesday closure",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: ignore holidays",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: ready date uses two workdays",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: Shopee does not place backward",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: due shift is not emitted",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 2}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: pickup cap two to three",
+      "passed": true,
+      "detail": "test output=INSERT 0 2; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: fully loaded day still accepts pickup",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: disable freeze",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 7}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: rack weight one",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: grant replan to anon",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: idempotence changes allocation",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: anon wrapper accepts ready-stock bypass",
+      "passed": true,
+      "detail": "test output=RESET; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: ready stock consumes mechanic capacity",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "rollback removes queue schema and additive columns",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "rollback restores create_customer_order",
+      "passed": true,
+      "detail": "definition body matches production reference"
+    },
+    {
+      "name": "rollback restores create_shopee_order",
+      "passed": true,
+      "detail": "definition body matches production reference"
+    },
+    {
+      "name": "rollback restores kmo_day_has_capacity",
+      "passed": true,
+      "detail": "definition body matches production reference"
+    },
+    {
+      "name": "rollback restores get_schedule_health",
+      "passed": true,
+      "detail": "definition body matches production reference"
+    },
+    {
+      "name": "rollback restores get_upcoming_queue_density",
+      "passed": true,
+      "detail": "definition body matches production reference"
+    },
+    {
+      "name": "rollback restores rebuild_production_schedule",
+      "passed": true,
+      "detail": "definition body matches production reference"
+    },
+    {
+      "name": "rollback restores update_order_status",
+      "passed": true,
+      "detail": "definition body matches production reference"
+    }
+  ]
+}

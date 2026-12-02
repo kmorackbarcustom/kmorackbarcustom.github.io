@@ -1,0 +1,294 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, copyFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import os from 'node:os';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '../../..');
+const migration = resolve(root, 'supabase/migrations/20261202150000_kmo_order_queue_central.sql');
+const rollback = resolve(root, 'supabase/rollback/20261202150000_kmo_order_queue_central.down.sql');
+const defs = process.env.KMO_PROD_DEFS || resolve(root, '../../../../runtime/dispatch/briefs/kmo-order-queue/PROD-DEFS-20261202.sql');
+const pgBin = process.env.KMO_PG_BIN || '';
+const exe = (name) => pgBin ? join(pgBin, `${name}${process.platform === 'win32' ? '.exe' : ''}`) : `${name}${process.platform === 'win32' ? '.exe' : ''}`;
+const port = Number(process.env.KMO_PG_PORT || 55443);
+const data = join(os.tmpdir(), `kmo-order-queue-pg-${process.pid}`);
+const socket = join(os.tmpdir(), `kmo-order-queue-sock-${process.pid}`);
+const env = { ...process.env, PGHOST: '127.0.0.1', PGPORT: String(port), PGUSER: 'postgres', PGDATABASE: 'postgres' };
+const run = (bin, args, options = {}) => {
+  const r = spawnSync(bin, args, { encoding: 'utf8', env, ...options });
+  if (r.status !== 0) throw new Error(`${bin} failed (${r.status}):\n${r.stderr || r.stdout || ''}`);
+  return (r.stdout || '').trim();
+};
+const psql = (sql, allowFail = false) => {
+  const r = spawnSync(exe('psql'), ['-X', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose', '-At'], { encoding: 'utf8', input: sql, env: { ...env, PGCLIENTENCODING: 'UTF8' } });
+  if (!allowFail && r.status !== 0) throw new Error(`psql failed:\n${r.stderr || r.stdout}`);
+  return { status: r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
+};
+const fileSql = (path) => readFileSync(path, 'utf8').split('\r\n').join('\n');
+const results = [];
+const record = (name, ok, detail = '') => results.push({ name, passed: Boolean(ok), detail: String(detail) });
+const check = (name, expression, detail = '') => {
+  const r = psql(`select (${expression})::text`);
+  const ok = r.stdout === 'true'; record(name, ok, detail); return ok;
+};
+const q = (value) => `'${String(value).replaceAll("'", "''")}'`;
+const id = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
+const clean = () => psql('truncate public.production_allocations,public.kmo_queue_events,public.kmo_queue_pickups,public.kmo_order_audit,public.orders,public.holidays restart identity');
+const order = (n, items = ['แคชบาร์'], opts = {}) => {
+  const uuid = id(n), channel = opts.channel ?? 'Line', status = opts.status ?? 'pending', created = opts.created ?? `2026-12-01 10:${String(n % 60).padStart(2, '0')}:00+07`, deadline = opts.deadline ? q(opts.deadline) + '::date' : 'null';
+  const itemSql = `array[${items.map(q).join(',')}]::text[]`;
+  psql(`insert into public.orders(id,order_id,customer_name,channel,status,priority,items,unit,created_at,shopee_deadline,due_date,delivery_type,ready_stock) values (${q(uuid)}::uuid,${q('T-'+n)},${q('Fixture')},${q(channel)},${q(status)},${q(opts.priority ?? 'normal')},${itemSql},${opts.unit ?? 1},${q(created)}::timestamptz,${deadline},${opts.due ? q(opts.due)+'::date' : 'null'},${q(opts.delivery ?? 'delivery')},${opts.ready_stock ? 'true' : 'false'})`);
+  return uuid;
+};
+const alloc = (uuid, day, units, source = 'customer') => psql(`insert into public.production_allocations(order_id,work_date,units,source) values (${q(uuid)}::uuid,${q(day)}::date,${units},${q(source)})`);
+
+const extractDefs = () => {
+  const source = fileSql(defs);
+  const names = ['kmo_insert_order_from_payload','create_customer_order','create_shopee_order'];
+  return names.map((name) => {
+    const start = source.indexOf(`-- [F] ${name}`);
+    if (start < 0) throw new Error(`Definition missing from production reference: ${name}`);
+    const bodyStart = source.indexOf('CREATE OR REPLACE FUNCTION', start);
+    const end = source.indexOf('$function$\n;', bodyStart);
+    if (bodyStart < 0 || end < 0) throw new Error(`Could not parse production definition: ${name}`);
+    return source.slice(bodyStart, end + '$function$\n;'.length);
+  }).join('\n');
+};
+const extractFunctionBody = (name) => {
+  const source=fileSql(defs); const start=source.indexOf(`-- [F] ${name}`); const bodyStart=source.indexOf('AS $function$',start); const end=source.indexOf('$function$',bodyStart+'AS $function$'.length);
+  if(start<0||bodyStart<0||end<0)throw new Error(`Definition body missing: ${name}`);
+  return source.slice(bodyStart+'AS $function$'.length,end).trim();
+};
+
+const fixture = `
+create role service_role nologin bypassrls; create role anon nologin; create role authenticated nologin; create role limited_writer nologin;
+create extension if not exists pgcrypto;
+create table public.orders(id uuid primary key default gen_random_uuid(),created_at timestamptz not null default now(),updated_at timestamptz default now(),customer_name text,unit numeric,production_days integer,start_date date,due_date date,status text default 'pending',line_user_id text,line_linked_at timestamptz,priority text default 'normal',remaining_unit numeric,order_id text unique,contact text,channel text,brand text,model text,items text[] default '{}',payment_type text,shopee_order_id text,shopee_deadline date,color text,delivery_type text,delivery_address text,assigned_mechanic_username text,last_followup_at timestamptz,followup_count integer default 0,note text,cart_meta jsonb,estimated_total numeric,source_page text);
+create table public.production_allocations(id uuid primary key default gen_random_uuid(),order_id uuid not null references public.orders(id) on delete cascade,work_date date not null,units numeric not null check(units>0),source text not null check(source in ('shopee','customer')),created_at timestamptz default now(),unique(order_id,work_date));
+create table public.holidays(id serial primary key,date date not null unique,reason text,created_at timestamptz default now());
+alter table public.orders enable row level security; alter table public.production_allocations enable row level security; alter table public.holidays enable row level security;
+grant all on public.orders,public.production_allocations,public.holidays to anon,authenticated,service_role;
+grant usage,select on all sequences in schema public to anon,authenticated,service_role;
+create policy holidays_anon_read on public.holidays for select to anon using(true);
+grant select,update on public.orders to limited_writer;
+create policy orders_limited_writer_update on public.orders for update to limited_writer using(true) with check(true);
+create policy orders_limited_writer_read on public.orders for select to limited_writer using(true);
+create function public.kmo_today() returns date language sql stable as $$ select date '2026-12-07' $$;
+create function public.kmo_closed_weekdays() returns integer[] language sql immutable as $$ select array[2]::integer[] $$;
+`;
+
+try {
+  writeFileSync(join(here,'RESULT.md'),'# KMO order queue PostgreSQL results\n\nTest run in progress.\n');
+  writeFileSync(join(here,'MUTATION.md'),'# Mutation checks\n\nTest run in progress.\n');
+  mkdirSync(socket, { recursive: true });
+  run(exe('initdb'), ['-D', data, '-U', 'postgres', '-A', 'trust', '--no-locale', '-E', 'UTF8']);
+  run(exe('pg_ctl'), ['-D', data, '-o', `-p ${port} -h 127.0.0.1 -k "${socket}"`, '-l', join(data, 'server.log'), 'start'], { stdio: 'ignore' });
+  psql(fixture);
+  psql(extractDefs());
+  const posixMigrationPath=migration.replaceAll('\\','/');
+  const pathRead=fileSql(posixMigrationPath)===fileSql(migration);
+  psql(fileSql(posixMigrationPath).replaceAll('\n','\r\n')); psql(fileSql(migration));
+  record('migration applies twice', true);
+  record('POSIX-style separators and CRLF source are portable',pathRead,'same migration read through slash path; first application used CRLF input');
+  const allUnits = psql(`select public.kmo_queue_units_from_items(array['แคชบาร์','แร็คท้าย','บาร์เสริม','ค้ำท้าย'])`).stdout;
+  record('item weights sum to 2.0', JSON.parse(allUnits).units === 2, allUnits);
+  check('most conservative keyword wins (rack + extra bar = 0.5)', `(public.kmo_queue_units_from_items(array['แร็คพร้อมบาร์เสริม'])->>'units')::numeric=0.5`);
+  check('unknown and empty item labels use 0.5', `(public.kmo_queue_units_from_items(array['ของแปลก'])->>'units')::numeric=0.5 and jsonb_array_length(public.kmo_queue_units_from_items(array[]::text[])->'unknown_items')=1`);
+  check('Tuesday excluded and holiday excluded', `not public.kmo_queue_is_workday('2026-12-08') and public.kmo_queue_is_workday('2026-12-09')`);
+  psql(`insert into holidays(date) values('2026-12-10')`);
+  check('holiday skipped by workday add', `public.kmo_queue_workday_add('2026-12-09',1)='2026-12-11'`);
+  psql('truncate holidays restart identity');
+  check('Wednesday production has Saturday ready date', `public.kmo_queue_workday_add('2026-12-09',3)='2026-12-12'`);
+
+  clean();
+  const one = order(1,['แร็ค','บาร์เสริม','ค้ำท้าย']); psql(`select public.kmo_order_replan()`);
+  check('exact-cap mixed job is allocated one day', `(select count(*)=1 and max(units)=1 from production_allocations where order_id=${q(one)}::uuid)`);
+  check('ready date is third workday after final production day', `(select ready_date=public.kmo_queue_workday_add(max(work_date),3) and production_days=1 from orders o join production_allocations a on a.order_id=o.id where o.id=${q(one)}::uuid group by o.id)`);
+  clean();
+  const split = order(2,['แคชบาร์','บาร์เสริม']); psql(`select public.kmo_order_replan()`);
+  check('1.25 units split one plus one quarter across two days', `(select count(*)=2 and max(day_units)=1 and min(day_units)=0.25 and sum(day_units)=1.25 from (select sum(units) day_units from production_allocations where order_id=${q(split)}::uuid group by work_date) x)`);
+  check('all future allocations stay at or under 1.0',`not exists(select 1 from (select work_date,sum(units) total from production_allocations where work_date>public.kmo_today() group by work_date) x where total>1)`);
+  check('no Tuesday or holiday allocation', `not exists(select 1 from production_allocations where extract(isodow from work_date)=2)`);
+  clean(); psql(`insert into holidays(date) values('2026-12-09')`); const across=order(3,['แคชบาร์']); psql('select public.kmo_order_replan()');
+  check('production skips configured holiday', `not exists(select 1 from production_allocations where work_date='2026-12-09') and exists(select 1 from production_allocations where order_id=${q(across)}::uuid and work_date>'2026-12-09')`); psql('truncate holidays restart identity');
+
+  clean();
+  const customer1=order(10,['แคชบาร์'],{created:'2026-12-01 10:00:00+07'}); const customer2=order(11,['แคชบาร์'],{created:'2026-12-01 11:00:00+07'});
+  psql('select public.kmo_order_replan()');
+  const day1=psql(`select min(work_date) from production_allocations where order_id=${q(customer1)}::uuid`).stdout;
+  const day2=psql(`select min(work_date) from production_allocations where order_id=${q(customer2)}::uuid`).stdout;
+  record('customer orders are FIFO',day1<day2,`${day1} then ${day2}`);
+  const position=day2;
+  const deadlineForPosition=psql(`select public.kmo_queue_workday_add(${q(position)}::date,3)`).stdout;
+  const untouchedDay=day1;
+  const sh=order(12,['แคชบาร์'],{channel:'Shopee',priority:'shopee',deadline:deadlineForPosition}); psql('select public.kmo_order_replan()');
+  check('Shopee receives capacity before customer', `(select source='shopee' from production_allocations where order_id=${q(sh)}::uuid and work_date=${q(position)}::date) and (select min(work_date)>${q(position)}::date from production_allocations where order_id=${q(customer2)}::uuid)`);
+  check('customer outside Shopee collision keeps its position',`(select min(work_date)=${q(untouchedDay)}::date from production_allocations where order_id=${q(customer1)}::uuid)`);
+  check('customer due date tracks ready date and due shift event exists', `exists(select 1 from orders where id=${q(customer2)}::uuid and due_date=ready_date) and exists(select 1 from kmo_queue_events where order_id=${q(customer2)}::uuid and kind='due_shifted')`);
+  check('Shopee placement does not exceed cap', `not exists(select 1 from (select work_date,sum(units) u from production_allocations group by work_date) x where u>1)`);
+  clean(); const missing=order(13,['แคชบาร์'],{channel:'Shopee',priority:'shopee',deadline:null}); psql('update orders set due_date=\'2026-12-03\' where id='+q(missing)+'::uuid'); psql('select public.kmo_order_replan()');
+  check('missing Shopee deadline never uses due_date and warns', `exists(select 1 from kmo_queue_events where order_id=${q(missing)}::uuid and kind='shopee_missing_deadline') and (select ready_date>=public.kmo_queue_workday_add(public.kmo_today(),3) and due_date='2026-12-03' from orders where id=${q(missing)}::uuid)`);
+  clean(); const fixedPos=order(14,['แคชบาร์','บาร์เสริม']); alloc(fixedPos,'2026-12-11',0.75); alloc(fixedPos,'2026-12-13',0.5); psql('select public.kmo_order_replan()');
+  check('customer position is retained across a closed Tuesday gap',`exists(select 1 from production_allocations where order_id=${q(fixedPos)}::uuid and work_date='2026-12-11') and exists(select 1 from production_allocations where order_id=${q(fixedPos)}::uuid and work_date='2026-12-13') and not exists(select 1 from production_allocations where order_id=${q(fixedPos)}::uuid and extract(isodow from work_date)=2)`);
+  clean(); const holidayKeep=order(15,['แคชบาร์']); psql("insert into holidays(date) values('2026-12-11')"); alloc(holidayKeep,'2026-12-11',1); psql('select public.kmo_order_replan()');
+  check('customer does not retain a holiday allocation',`not exists(select 1 from production_allocations where order_id=${q(holidayKeep)}::uuid and work_date='2026-12-11')`); psql('truncate holidays restart identity');
+
+  clean(); const frozen=order(20,['แคชบาร์'],{status:'pending'}); alloc(frozen,'2026-12-07',1); alloc(frozen,'2026-12-09',1); psql('select public.kmo_order_replan()');
+  check('same order with allocation today is frozen', `exists(select 1 from production_allocations where order_id=${q(frozen)}::uuid and work_date='2026-12-09') and (select ready_date is null from orders where id=${q(frozen)}::uuid)`);
+  clean(); const completed=order(21,['แคชบาร์'],{status:'completed'}); alloc(completed,'2026-12-09',1); const canceled=order(23,['แคชบาร์'],{status:'canceled'}); alloc(canceled,'2026-12-10',1); const cancelled=order(24,['แคชบาร์'],{status:'cancelled'}); alloc(cancelled,'2026-12-11',1); const done=order(25,['แคชบาร์'],{status:'done'}); alloc(done,'2026-12-12',1); psql('select public.kmo_order_replan()');
+  check('all four completed/canceled statuses release future allocation', `not exists(select 1 from production_allocations where order_id in (${q(completed)},${q(canceled)},${q(cancelled)},${q(done)}))`);
+  clean(); const ip=order(22,['แคชบาร์'],{status:'in_progress'}); alloc(ip,'2026-12-09',1); const ipEmpty=order(26,['แคชบาร์'],{status:'in_progress'}); psql('select public.kmo_order_replan()');
+  check('in progress allocation stays fixed and missing allocation stays unplaced', `exists(select 1 from production_allocations where order_id=${q(ip)}::uuid and work_date='2026-12-09') and not exists(select 1 from production_allocations where order_id=${q(ipEmpty)}::uuid)`);
+
+  clean();
+  const submitOutput=psql(`set role anon; select set_config('request.jwt.claims','{"role":"anon"}',false); select public.create_customer_order('{"items":["แคชบาร์"],"channel":"Line","priority":"shopee","status":"done","ready_stock":true,"actor":"forged","source":"forged-source"}')`).stdout;
+  const submitted=JSON.parse(submitOutput.split(/\r?\n/).at(-1));
+  check('customer wrapper returns legacy JSON keys', `${q(JSON.stringify(Object.keys(submitted).sort()))}='["due_date","id","order_id","start_date"]'`);
+  check('customer wrapper created queued normal order; actor spoof rejected', `(select channel='Line' and priority='normal' and status='pending' and not ready_stock from orders where id=${q(submitted.id)}::uuid) and exists(select 1 from kmo_order_audit where order_id=${q(submitted.id)}::uuid and actor<>'forged')`);
+  check('customer wrapper creates allocation through central path', `exists(select 1 from production_allocations where order_id=${q(submitted.id)}::uuid)`);
+  const sho=JSON.parse(psql(`set role anon; select set_config('request.jwt.claims','{"role":"anon"}',false); select public.create_shopee_order('{"items":["แคชบาร์"],"shopee_order_id":"FIXTURE-1","ready_stock":true,"actor":"spoofed"}')`).stdout.split(/\r?\n/).at(-1));
+  check('Shopee wrapper returns legacy keys, ignores ready flag, and sets literal channel and priority', `${q(JSON.stringify(Object.keys(sho).sort()))}='["due_date","id","order_id","shopee_deadline","start_date"]' and (select channel='Shopee' and priority='shopee' and not ready_stock from orders where id=${q(sho.id)}::uuid) and exists(select 1 from kmo_queue_events where order_id=${q(sho.id)}::uuid and kind='shopee_missing_deadline')`);
+  const counts=psql(`select count(*) from production_allocations`).stdout; psql('select public.kmo_order_replan()');
+  check('replan is idempotent', `select count(*)=${counts} from production_allocations`);
+  check('audit ignores updates with no field change', `not exists(select 1 from kmo_order_audit where order_id=${q(submitted.id)}::uuid and field='status' and old_value=new_value)`);
+  psql(`set role limited_writer; select set_config('request.jwt.claims','{"role":"limited_writer"}',false); update orders set status='in_progress' where id=${q(submitted.id)}::uuid`);
+  check('definer audit trigger writes for orders updater without audit grant',`exists(select 1 from kmo_order_audit where order_id=${q(submitted.id)}::uuid and field='status' and old_value='pending' and new_value='in_progress' and actor like '%limited_writer%')`,psql(`select coalesce(json_agg(row_to_json(a)),'[]') from kmo_order_audit a where order_id=${q(submitted.id)}::uuid`).stdout);
+  check('events and audit RLS grants are restricted', `not has_table_privilege('anon','kmo_queue_events','select') and not has_table_privilege('authenticated','kmo_order_audit','select') and has_table_privilege('service_role','kmo_queue_config','select')`);
+  check('new RPC grant matrix is service-role only and legacy execute grants remain', `has_function_privilege('service_role','public.kmo_order_replan()','execute') and not has_function_privilege('anon','public.kmo_order_replan()','execute') and not has_function_privilege('anon','public.kmo_order_submit(jsonb,text)','execute') and not has_function_privilege('authenticated','public.kmo_queue_book_pickup(uuid,date)','execute') and not has_function_privilege('anon','public.kmo_queue_ready_date(date)','execute') and has_function_privilege('anon','public.create_customer_order(jsonb)','execute') and has_function_privilege('anon','public.create_shopee_order(jsonb)','execute') and has_function_privilege('anon','public.rebuild_production_schedule()','execute') and has_function_privilege('anon','public.update_order_status(uuid,text)','execute')`);
+  for (const role of ['anon','authenticated']) {
+    const denied=psql(`set role ${role}; select public.kmo_order_replan()`,true);
+    record(`${role} cannot invoke replan`,denied.status!==0);
+    const directAllocation=psql(`set role ${role}; insert into production_allocations(order_id,work_date,units,source) values('${submitted.id}','2026-12-20',0.25,'customer')`,true);
+    const directEvent=psql(`set role ${role}; insert into kmo_queue_events(order_id,kind,detail) values('${submitted.id}','item_units_unset','{}')`,true);
+    const directConfig=psql(`set role ${role}; update kmo_queue_config set config_value='2' where config_key='capacity'`,true);
+    record(`${role} cannot write allocation or queue internals`,directAllocation.status!==0 && directEvent.status!==0 && directConfig.status!==0);
+  }
+
+  clean();
+  const pick=order(30,['แคชบาร์'],{delivery:'pickup'}); psql('select public.kmo_order_replan()');
+  const ready=psql(`select ready_date from orders where id=${q(pick)}::uuid`).stdout;
+  check('pickup options start on or after ready date',`(select min(pickup_date)>=${q(ready)}::date from kmo_queue_pickup_options(${q(pick)}::uuid,null,10))`);
+  const deniedDate=psql(`select public.kmo_queue_book_pickup(${q(pick)}::uuid,public.kmo_today())`,true);
+  record('pickup before ready is rejected',deniedDate.status!==0);
+  clean();
+  for (let i=31;i<=33;i++) psql(`insert into orders(id,order_id,channel,status,items,delivery_type,ready_stock) values (${q(id(i))}::uuid,${q('P'+i)},'Line','pending',array['แคชบาร์'],'pickup',true)`);
+  for (let i=31;i<=32;i++) psql(`insert into kmo_queue_pickups(order_id,pickup_date) values(${q(id(i))}::uuid,'2026-12-09')`);
+  const third=psql(`select public.kmo_queue_book_pickup(${q(id(33))}::uuid,'2026-12-09')`,true);
+  record('third pickup customer per day rejected',third.status!==0);
+  check('Tuesday and holiday are omitted from pickup choices',`not exists(select 1 from kmo_queue_pickup_options('${id(33)}','2026-12-07',10) where extract(isodow from pickup_date)=2)`);
+  psql("insert into holidays(date) values('2026-12-10')");
+  check('holiday is omitted from pickup choices',`not exists(select 1 from kmo_queue_pickup_options('${id(33)}','2026-12-10',1) where pickup_date='2026-12-10')`); psql('truncate holidays restart identity');
+
+  clean(); const rs=order(40,['แคชบาร์'],{ready_stock:true}); const before=psql(`select coalesce(sum(units),0) from production_allocations where work_date='2026-12-09'`).stdout; psql('select public.kmo_order_replan()');
+  check('ready stock has no allocation and ready today',`not exists(select 1 from production_allocations where order_id=${q(rs)}::uuid) and (select ready_date=public.kmo_today() and due_date=public.kmo_today() and production_days=0 and start_date is null from orders where id=${q(rs)}::uuid) and (select coalesce(sum(units),0)=${before} from production_allocations where work_date='2026-12-09')`);
+  const marked=order(41,['แคชบาร์'],{created:'2026-12-01 10:00:00+07'}); const peer=order(44,['แคชบาร์'],{created:'2026-12-01 11:00:00+07'}); psql('select public.kmo_order_replan()'); const peerDay=psql(`select min(work_date) from production_allocations where order_id=${q(peer)}::uuid`).stdout;
+  psql(`select public.kmo_order_mark_ready_stock(${q(marked)}::uuid,'Staff')`);
+  check('mark-ready releases future load and does not advance other customer',`not exists(select 1 from production_allocations where order_id=${q(marked)}::uuid) and (select min(work_date)=${q(peerDay)}::date from production_allocations where order_id=${q(peer)}::uuid)`);
+  psql(`select public.kmo_order_mark_ready_stock(${q(marked)}::uuid,'Staff')`);
+  check('mark-ready is idempotent',`(select ready_stock from orders where id=${q(marked)}::uuid) and (select count(*)=1 from kmo_order_audit where order_id=${q(marked)}::uuid and field='ready_stock')`);
+  const forbidden=psql(`set role anon; select public.kmo_order_mark_ready_stock(${q(marked)}::uuid,null)`,true);
+  record('anon cannot mark ready stock',forbidden.status!==0);
+  clean(); const ipFuture=order(42,['แคชบาร์'],{status:'in_progress'}); alloc(ipFuture,'2026-12-09',1);
+  const ipReject=psql(`select public.kmo_order_mark_ready_stock(${q(ipFuture)}::uuid,null)`,true);
+  record('in-progress future-only allocation cannot be marked ready',ipReject.status!==0);
+  const started=order(47,['แคชบาร์']); alloc(started,'2026-12-07',1);
+  const startedReject=psql(`select public.kmo_order_mark_ready_stock(${q(started)}::uuid,null)`,true);
+  record('order with allocation today cannot be marked ready',startedReject.status!==0);
+
+  clean(); const fullDay=order(45,['แคชบาร์'],{status:'in_progress'}); alloc(fullDay,'2026-12-09',1); psql(`insert into orders(id,order_id,channel,status,items,delivery_type,ready_stock) values('${id(46)}','T-46','Line','pending',array['แคชบาร์'],'pickup',true)`);
+  check('ready-stock pickup remains available when mechanic load is full',`exists(select 1 from kmo_queue_pickup_options('${id(46)}','2026-12-09',1) where pickup_date='2026-12-09')`);
+  const readyPickup=psql(`select public.kmo_queue_book_pickup('${id(46)}'::uuid,'2026-12-09')`);
+  record('ready-stock pickup can book fully-loaded workday',readyPickup.status===0);
+  clean(); const conflictCustomer=order(48,['แคชบาร์'],{delivery:'pickup'}); psql('select public.kmo_order_replan()');
+  const originalReady=psql(`select ready_date from orders where id=${q(conflictCustomer)}::uuid`).stdout;
+  psql(`insert into kmo_queue_pickups(order_id,pickup_date) values(${q(conflictCustomer)}::uuid,${q(originalReady)}::date)`);
+  const conflictShopee=order(49,['แคชบาร์'],{channel:'Shopee',priority:'shopee',deadline:'2026-12-12'}); psql('select public.kmo_order_replan()');
+  check('queue move past reserved pickup day creates conflict without deleting appointment',`exists(select 1 from kmo_queue_pickups where order_id=${q(conflictCustomer)}::uuid and pickup_date=${q(originalReady)}::date) and exists(select 1 from kmo_queue_events where order_id=${q(conflictCustomer)}::uuid and kind='pickup_conflict' and resolved_at is null)`);
+  clean();
+  const early=JSON.parse(psql(`select public.kmo_order_submit('{"items":["ชื่อไม่รู้จัก"],"requested_due":"2026-12-08","delivery_type":"pickup"}','Line')`).stdout);
+  check('unknown items warn and use 0.5 units; early request creates event',`(select unit=0.5 from orders where id=${q(early.id)}::uuid) and exists(select 1 from kmo_queue_events where order_id=${q(early.id)}::uuid and kind='item_units_unset') and exists(select 1 from kmo_queue_events where order_id=${q(early.id)}::uuid and kind='due_before_ready')`);
+  psql(`select public.kmo_order_replan()`);
+  check('resolved warnings receive timestamp on later replan',`exists(select 1 from kmo_queue_events where order_id=${q(early.id)}::uuid and kind='due_before_ready' and resolved_at is not null)`);
+  clean(); const serviceReady=JSON.parse(psql(`select public.kmo_order_submit('{"items":["แคชบาร์"],"ready_stock":true,"channel":"Assistant","actor":"staff","source":"assistant"}','Line')`).stdout);
+  check('service submit accepts ready stock and returns same-day readiness',`(select ready_stock and ready_date=public.kmo_today() and due_date=public.kmo_today() and production_days=0 from orders where id=${q(serviceReady.id)}::uuid) and not exists(select 1 from production_allocations where order_id=${q(serviceReady.id)}::uuid)`);
+
+  clean(); const access=order(50,['แคชบาร์'],{delivery:'pickup'}); psql('select public.kmo_order_replan()');
+  psql(`update orders set delivery_type='delivery' where id=${q(access)}::uuid`);
+  const noPickup=psql(`select * from public.kmo_queue_pickup_options(${q(access)}::uuid,null,5)`).stdout;
+  record('non-pickup order gets no options',noPickup==='');
+  const auditRole=psql(`select count(*) from kmo_order_audit where order_id=${q(access)}::uuid and field='delivery_type'`).stdout;
+  record('audit trigger records changed delivery type',Number(auditRole)>0,auditRole);
+
+  // Production-like schedule dry-run: only synthetic IDs and labels are used.
+  clean();
+  const base=[['ac1f',60,'in_progress',['2026-11-18','2026-11-19','2026-11-20']],['4b07',61,'pending',['2026-11-27','2026-11-28','2026-11-29','2026-11-30','2026-12-01','2026-12-02']],['1f29',62,'pending',['2026-12-02','2026-12-03']]];
+  for (const [tag,n,status,dates] of base) { const u=order(n,[],{status,channel:'Line',unit:1}); psql(`update orders set order_id='FIX-${tag}' where id=${q(u)}::uuid`); for(const day of dates)alloc(u,day,1); }
+  const shopees=[['2026-12-03','2026-12-03'],['2026-12-05','2026-12-05'],[null,'2026-12-03'],[null,'2026-12-04']];
+  const ids=[];
+  for (let i=0;i<4;i++) { const uuid=id(i+1); ids.push(uuid); psql(`insert into orders(id,order_id,customer_name,channel,status,priority,items,unit,created_at,shopee_order_id,shopee_deadline,due_date) values(${q(uuid)}::uuid,${q('SYNTH-'+(i+1))},'Fixture','Shopee','pending','shopee',array['แคชบาร์'],'1',${q(i<2?'2026-11-27 10:00:00+07':'2026-12-02 10:00:00+07')}::timestamptz,${q('MOCK-SHP-'+(i+1))},${shopees[i][0]?q(shopees[i][0])+'::date':'null'},${q(shopees[i][1])}::date)`); }
+  psql("create or replace function public.kmo_today() returns date language sql stable as $$ select date '2026-12-02' $$");
+  const dry=psql('select public.kmo_order_replan()');
+  const dryRows=ids.map((uuid,i)=>JSON.parse(psql(`select json_build_object('shopee_order_id',shopee_order_id,'work_days',(select json_agg(work_date order by work_date) from production_allocations where order_id=${q(uuid)}::uuid),'ready_date',ready_date,'warnings',(select json_agg(kind) from kmo_queue_events where order_id=${q(uuid)}::uuid and resolved_at is null)) from orders where id=${q(uuid)}::uuid`).stdout));
+  const frozenLoad=psql("select coalesce(sum(units),0) from production_allocations where work_date='2026-12-02'").stdout;
+  const health=psql('select public.get_schedule_health()').stdout;
+  writeFileSync(join(here,'RESULT.md'),`# KMO order queue PostgreSQL results\n\nDry run uses synthetic order labels only. Existing shopee_deadline values are marked “ค่าเดิม ต้องกรอกใหม่”; results do not confirm ship dates until staff enters current deadlines. Frozen load on 2026-12-02 remains ${frozenLoad} units and is reported without changing it. Schedule health: \`${health}\`.\n\n| shopee_order_id | fixture deadline | work_days | ready_date | warnings |\n|---|---|---|---|---|\n${dryRows.map((r,i)=>`| ${r.shopee_order_id} | ${shopees[i][0]?shopees[i][0]+' (ค่าเดิม ต้องกรอกใหม่)':'missing; legacy due '+shopees[i][1]} | ${(r.work_days??[]).join(', ')} | ${r.ready_date??'null'} | ${(r.warnings??[]).join(', ')||'none'} |`).join('\n')}\n\nReplan output: ${dry.stdout}\n`);
+  record('synthetic production-like dry run completed',dry.status===0,JSON.stringify(dryRows));
+  psql("create or replace function public.kmo_today() returns date language sql stable as $$ select date '2026-12-07' $$");
+
+  // Mutation checks run against isolated copies; each mutant must fail its mapped invariant.
+  const mutationPath=join(os.tmpdir(),`kmo-mutant-${process.pid}.sql`);
+  const canonical=fileSql(migration);
+  const mutants=[
+    {label:'capacity 1.0 to 1.5',from:"('capacity', '1.0'::jsonb)",to:"('capacity', '1.5'::jsonb)",setup:'',test:"select (select (config_value#>>'{}')::numeric from kmo_queue_config where config_key='capacity')=1"},
+    {label:'remove Tuesday closure',from:'extract(isodow from p_day)::integer = any(coalesce(public.kmo_closed_weekdays(), array[]::integer[]))',to:'false',setup:'',test:"select not public.kmo_queue_is_workday('2026-12-08')"},
+    {label:'ignore holidays',from:'and not exists (select 1 from public.holidays h where h.date=p_day)',to:'and true',setup:"insert into holidays(date) values('2026-12-10');",test:"select not public.kmo_queue_is_workday('2026-12-10')"},
+    {label:'ready date uses two workdays',from:"+ coalesce((select (config_value#>>'{}')::integer from public.kmo_queue_config where config_key='paint_days'),1)",to:'+ 0',setup:`insert into orders(id,order_id,channel,status,items) values('${id(901)}','M901','Line','pending',array['แคชบาร์']); select public.kmo_order_replan();`,test:`select (select ready_date=public.kmo_queue_workday_add(max(work_date),3) from orders o join production_allocations a on a.order_id=o.id where o.id='${id(901)}' group by o.id)`},
+    {label:'Shopee does not place backward',from:'candidate:=case when rec.shopee_deadline is null then null else public.kmo_queue_workday_add(rec.shopee_deadline,-3) end;',to:'candidate:=null;',setup:`insert into orders(id,order_id,channel,priority,status,items,shopee_deadline) values('${id(902)}','M902','Shopee','shopee','pending',array['แคชบาร์'],'2026-12-18'); select public.kmo_order_replan();`,test:`select (select max(work_date)=public.kmo_queue_workday_add(shopee_deadline,-3) from orders o join production_allocations a on a.order_id=o.id where o.id='${id(902)}' group by o.id)`},
+    {label:'due shift is not emitted',from:"perform public.kmo_queue_emit(rec.id,'due_shifted',jsonb_build_object('old_due_date',old_due,'new_due_date',ready));",to:'null;',setup:`insert into orders(id,order_id,channel,status,priority,items,due_date,created_at) values('${id(903)}','M903','Line','pending','normal',array['แคชบาร์'],'2026-12-20','2026-12-01'); insert into orders(id,order_id,channel,priority,status,items,shopee_deadline,created_at) values('${id(904)}','M904','Shopee','shopee','pending',array['แคชบาร์'],'2026-12-12','2026-12-02'); select public.kmo_order_replan();`,test:`select exists(select 1 from kmo_queue_events where order_id='${id(903)}' and kind='due_shifted')`},
+    {label:'pickup cap two to three',from:"('pickup_daily_limit', '2'::jsonb)",to:"('pickup_daily_limit', '3'::jsonb)",setup:`insert into orders(id,order_id,channel,status,items,delivery_type,ready_stock) values('${id(905)}','M905','Line','pending',array['แคชบาร์'],'pickup',true),('${id(906)}','M906','Line','pending',array['แคชบาร์'],'pickup',true); insert into kmo_queue_pickups(order_id,pickup_date) values('${id(905)}','2026-12-09'),('${id(906)}','2026-12-09');`,test:`select not exists(select 1 from kmo_queue_pickup_options('${id(905)}', '2026-12-09',1) where pickup_date='2026-12-09')`},
+    {label:'fully loaded day still accepts pickup',from:'and (o.ready_stock or (select coalesce(sum(pa.units),0) from public.production_allocations pa where pa.work_date=d)<cap)',to:'and true',setup:`insert into orders(id,order_id,channel,status,items,delivery_type,ready_stock) values('${id(907)}','M907','Line','pending',array['แคชบาร์'],'pickup',true),('${id(908)}','M908','Line','in_progress',array['แคชบาร์'],'delivery',false); insert into production_allocations(order_id,work_date,units,source) values('${id(908)}','2026-12-09',1,'customer');`,test:`select not exists(select 1 from kmo_queue_pickup_options('${id(907)}','2026-12-09',1) where pickup_date='2026-12-09')`},
+    {label:'disable freeze',from:"where pa.work_date<=public.kmo_today() and lower(coalesce(o.status,'')) not in ('done','completed','cancelled','canceled');",to:"where false and lower(coalesce(o.status,'')) not in ('done','completed','cancelled','canceled');",setup:`insert into orders(id,order_id,channel,status,priority,items,created_at) values('${id(909)}','M909','Line','pending','normal',array['แคชบาร์'],'2026-12-01'),('${id(910)}','M910','Line','in_progress','normal',array['แคชบาร์'],'2026-12-01'); insert into production_allocations(order_id,work_date,units,source) values('${id(909)}','2026-12-07',1,'customer'),('${id(909)}','2026-12-09',1,'customer'),('${id(910)}','2026-12-09',1,'customer'); select public.kmo_order_replan();`,test:`select exists(select 1 from production_allocations where order_id='${id(909)}' and work_date='2026-12-09')`},
+    {label:'rack weight one',from:'{"keyword":"แร็ค","units":0.5}',to:'{"keyword":"แร็ค","units":1.0}',setup:'',test:"select (public.kmo_queue_units_from_items(array['แร็ค'])->>'units')::numeric=0.5"},
+    {label:'grant replan to anon',from:'public.kmo_order_mark_ready_stock(uuid,text) to service_role;',to:'public.kmo_order_mark_ready_stock(uuid,text) to service_role,anon;',setup:'',test:"select not has_function_privilege('anon','public.kmo_order_replan()','execute')"},
+    {label:'idempotence changes allocation',from:'if old_alloc is distinct from alloc then moved_count:=moved_count+1; end if;',to:"insert into public.kmo_queue_events(order_id,kind,detail) values(rec.id,'due_shifted',jsonb_build_object('mutation',clock_timestamp())); if old_alloc is distinct from alloc then moved_count:=moved_count+1; end if;",setup:`insert into orders(id,order_id,channel,status,items) values('${id(911)}','M911','Line','pending',array['แคชบาร์']); select public.kmo_order_replan(); create temp table mutation_baseline as select count(*) n from kmo_queue_events;`,test:`select public.kmo_order_replan(); select (select n from mutation_baseline)=(select count(*) from kmo_queue_events)`},
+    {label:'anon wrapper accepts ready-stock bypass',from:"(p_payload-'actor'-'source'-'ready_stock')||jsonb_build_object('ready_stock',false),'customer'",to:"p_payload,'customer'",setup:`set role anon; select public.create_customer_order('{"order_id":"MUT-WRAPPER","items":["แคชบาร์"],"ready_stock":true}'); reset role;`,test:"select not (select ready_stock from orders where order_id='MUT-WRAPPER')"},
+    {label:'ready stock consumes mechanic capacity',from:"update public.orders set start_date=null,due_date=case when lower(coalesce(channel,''))='shopee' or lower(coalesce(priority,''))='shopee' then due_date else public.kmo_today() end,",to:"insert into public.production_allocations(order_id,work_date,units,source) select id,public.kmo_today()+1,1,'customer' from public.orders where ready_stock on conflict(order_id,work_date) do update set units=excluded.units; update public.orders set start_date=null,due_date=case when lower(coalesce(channel,''))='shopee' or lower(coalesce(priority,''))='shopee' then due_date else public.kmo_today() end,",setup:`insert into orders(id,order_id,channel,status,items,ready_stock) values('${id(912)}','M912','Line','pending',array['แคชบาร์'],true); select public.kmo_order_replan();`,test:`select not exists(select 1 from production_allocations where order_id='${id(912)}')`},
+  ];
+  const mutationRows=[];
+  for (const m of mutants) {
+    if (!canonical.includes(m.from)) { mutationRows.push({label:m.label,failed:false,detail:'mutation target absent'}); continue; }
+    const mutantSql=m.label==='ready date uses two workdays' || m.label==='idempotence changes allocation' ? canonical.replaceAll(m.from,m.to) : canonical.replace(m.from,m.to);
+    writeFileSync(mutationPath,mutantSql);
+    const runSql=`${fileSql(rollback)} begin; ${fileSql(mutationPath)} ${m.setup} ${m.test}; rollback;`;
+    const testRun=psql(runSql,true);
+    const failed=m.expectError ? testRun.status!==0 : testRun.status===0 && testRun.stdout.split(/\r?\n/).some(x=>x==='f');
+    mutationRows.push({label:m.label,failed,detail:testRun.status!==0?(testRun.stderr||testRun.stdout).slice(-400):`test output=${testRun.stdout.split(/\r?\n/).filter(Boolean).slice(-3).join('; ')}`});
+  }
+  rmSync(mutationPath,{force:true});
+  writeFileSync(join(here,'MUTATION.md'),`# Mutation checks\n\n${mutationRows.filter(x=>x.failed).length}/${mutationRows.length} mutants made their mapped invariant fail.\n\n| Mutation | Result | Test evidence |\n|---|---|---|\n${mutationRows.map(x=>`| ${x.label} | ${x.failed?'RED':'NOT CAUGHT'} | ${x.detail.replaceAll('|','\\|').replaceAll('\n',' ')} |`).join('\n')}\n`);
+  for(const row of mutationRows) record(`mutation: ${row.label}`,row.failed,row.detail);
+
+  // Rollback must restore the original live definitions and remove additive schema.
+  psql(fileSql(rollback));
+  check('rollback removes queue schema and additive columns',`to_regclass('public.kmo_queue_config') is null and not exists(select 1 from information_schema.columns where table_schema='public' and table_name='orders' and column_name in ('ready_date','ready_stock'))`);
+  for(const name of ['create_customer_order','create_shopee_order','kmo_day_has_capacity','get_schedule_health','get_upcoming_queue_density','rebuild_production_schedule','update_order_status']){
+    const actual=Buffer.from(psql(`select encode(convert_to(p.prosrc,'UTF8'),'base64') from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname=${q(name)}`).stdout,'base64').toString('utf8').trim();
+    record(`rollback restores ${name}`,actual===extractFunctionBody(name),actual===extractFunctionBody(name)?'definition body matches production reference':'definition differs from captured production body');
+  }
+} catch (error) {
+  record('harness execution',false,error.message);
+} finally {
+  try { run(exe('pg_ctl'),['-D',data,'stop','-m','fast'],{stdio:'ignore'}); } catch {}
+  try { rmSync(data,{recursive:true,force:true}); } catch {}
+  try { rmSync(socket,{recursive:true,force:true}); } catch {}
+}
+
+const passed=results.filter(x=>x.passed).length;
+const report={total:results.length,passed,failed:results.length-passed,results};
+writeFileSync(join(here,'result.json'),JSON.stringify(report,null,2)+'\n');
+const prior=readFileSync(join(here,'RESULT.md'),'utf8');
+writeFileSync(join(here,'RESULT.md'),prior+`\n## Automated cases\n\n${passed}/${results.length} passed, ${results.length-passed} failed.\n\n| Case | Result | Detail |\n|---|---|---|\n${results.map(r=>`| ${r.name} | ${r.passed?'PASS':'FAIL'} | ${r.detail.replaceAll('|','\\|').replaceAll('\n',' ')} |`).join('\n')}\n`);
+console.log(`${passed}/${results.length} passed`);
+for(const r of results) if(!r.passed) console.log(`FAIL ${r.name}: ${r.detail}`);
+if(report.failed) process.exitCode=1;
