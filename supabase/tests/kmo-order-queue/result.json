@@ -1,6 +1,6 @@
 {
-  "total": 80,
-  "passed": 80,
+  "total": 105,
+  "passed": 105,
   "failed": 0,
   "results": [
     {
@@ -74,6 +74,11 @@
       "detail": ""
     },
     {
+      "name": "new customer order does not emit a due-shift warning",
+      "passed": true,
+      "detail": ""
+    },
+    {
       "name": "customer orders are FIFO",
       "passed": true,
       "detail": "2026-12-09 then 2026-12-10"
@@ -94,6 +99,11 @@
       "detail": ""
     },
     {
+      "name": "due-shift event remains active and unique across repeated replans",
+      "passed": true,
+      "detail": ""
+    },
+    {
       "name": "Shopee placement does not exceed cap",
       "passed": true,
       "detail": ""
@@ -104,7 +114,37 @@
       "detail": ""
     },
     {
+      "name": "Shopee without deadline leaves due date null",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Tuesday Shopee deadline uses latest on-time production day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "holiday Shopee deadline uses latest on-time production day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee deadline missed at best placement emits late warning",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee lead time follows queue configuration",
+      "passed": true,
+      "detail": ""
+    },
+    {
       "name": "customer position is retained across a closed Tuesday gap",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "1.25-unit customer block moves beyond its old last day",
       "passed": true,
       "detail": ""
     },
@@ -161,7 +201,7 @@
     {
       "name": "definer audit trigger writes for orders updater without audit grant",
       "passed": true,
-      "detail": "[{\"id\":\"64061df9-f7f1-47b8-a149-c079abdad91a\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"status\",\"old_value\":null,\"new_value\":\"pending\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"form\"}, {\"id\":\"e3275541-6c2d-4a93-b6d6-3e9fac3bdf87\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"start_date\",\"old_value\":null,\"new_value\":\"2026-12-09\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"0be4142d-e5e2-4c82-b46b-74891fcb38c9\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"due_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"425d8d1e-75a3-4129-81ee-5e0d1b13329a\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"ready_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"1c2d4fee-07d7-48eb-a859-e37c1294acad\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"unit\",\"old_value\":null,\"new_value\":\"1.0\",\"changed_at\":\"2026-12-02T21:09:41.515796+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"74e3518d-d2ef-4140-8c00-d48aec86c1bb\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"start_date\",\"old_value\":\"2026-12-09\",\"new_value\":\"2026-12-10\",\"changed_at\":\"2026-12-02T21:09:41.742047+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"8f53dee7-4ff3-4e79-9c41-d4379c3e1dd8\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"due_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T21:09:41.742047+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"87357acd-9499-4e4e-b7a9-a85f03439135\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"ready_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T21:09:41.742047+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"273299b1-faa8-4153-abde-cde6b8bf3f1e\",\"order_id\":\"1a130412-2888-4098-bc5d-16b227b21fea\",\"field\":\"status\",\"old_value\":\"pending\",\"new_value\":\"in_progress\",\"changed_at\":\"2026-12-02T21:09:42.10165+07:00\",\"actor\":\"postgres (limited_writer)\",\"source\":\"unknown\"}]"
+      "detail": "[{\"id\":\"6bc071bf-3788-4ccb-b153-0700b78e983c\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"status\",\"old_value\":null,\"new_value\":\"pending\",\"changed_at\":\"2026-12-02T22:04:15.281867+07:00\",\"actor\":\"postgres\",\"source\":\"form\"}, {\"id\":\"270379a4-907d-4148-8967-54a8402822b3\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"start_date\",\"old_value\":null,\"new_value\":\"2026-12-09\",\"changed_at\":\"2026-12-02T22:04:15.281867+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"341f5b77-e004-43fe-b023-713da74adf5e\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"due_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T22:04:15.281867+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"9773b862-8abe-41a0-b613-1638fe685fc8\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"ready_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-02T22:04:15.281867+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"f025d1d0-cb4e-43fe-a090-2e51bfcbfc44\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"unit\",\"old_value\":null,\"new_value\":\"1.0\",\"changed_at\":\"2026-12-02T22:04:15.281867+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"cf50f6c0-3c1a-4c69-98e5-d1f45c4e3eca\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"start_date\",\"old_value\":\"2026-12-09\",\"new_value\":\"2026-12-10\",\"changed_at\":\"2026-12-02T22:04:15.570308+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"440c5a02-b699-4053-9ec6-399d10114616\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"due_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T22:04:15.570308+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"8360f240-24e9-4469-a80a-1676e0ec29ba\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"ready_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-02T22:04:15.570308+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"fc0d1c08-e0f9-4937-98fa-920b32920021\",\"order_id\":\"99cf5237-d7db-4221-b383-4703c92fc8d4\",\"field\":\"status\",\"old_value\":\"pending\",\"new_value\":\"in_progress\",\"changed_at\":\"2026-12-02T22:04:15.970833+07:00\",\"actor\":\"postgres (limited_writer)\",\"source\":\"unknown\"}]"
     },
     {
       "name": "events and audit RLS grants are restricted",
@@ -259,6 +299,31 @@
       "detail": ""
     },
     {
+      "name": "normal pickup is unavailable on a fully loaded production day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready-stock reservation does not create a capacity conflict",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "frozen pickup conflict uses effective ready date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "replan does not duplicate active pickup conflicts",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "closed order cannot book pickup",
+      "passed": true,
+      "detail": ""
+    },
+    {
       "name": "queue move past reserved pickup day creates conflict without deleting appointment",
       "passed": true,
       "detail": ""
@@ -269,7 +334,17 @@
       "detail": ""
     },
     {
-      "name": "resolved warnings receive timestamp on later replan",
+      "name": "due-before-ready warning persists while request is still early",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "closing an order resolves its due warnings",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "due-before-ready resolves when requested date reaches readiness",
       "passed": true,
       "detail": ""
     },
@@ -314,14 +389,39 @@
       "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
     },
     {
-      "name": "mutation: Shopee does not place backward",
+      "name": "mutation: Shopee deadline workday is not the latest feasible day",
       "passed": true,
       "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
     },
     {
-      "name": "mutation: due shift is not emitted",
+      "name": "mutation: Shopee does not warn when best placement is late",
       "passed": true,
-      "detail": "test output={\"ok\": true, \"changed_count\": 2}; f; ROLLBACK"
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: Shopee does not use configured lead time",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: Shopee missing deadline writes due date",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: new order emits false due-shift event",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: due-shift event is cleared on repeated replan",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: due-before-ready remains active while condition holds",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
     },
     {
       "name": "mutation: pickup cap two to three",
@@ -329,9 +429,34 @@
       "detail": "test output=INSERT 0 2; f; ROLLBACK"
     },
     {
-      "name": "mutation: fully loaded day still accepts pickup",
+      "name": "mutation: pickup options allow normal order on full day",
       "passed": true,
       "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: normal pickup booking blocked at full production load",
+      "passed": true,
+      "detail": "test output=DO; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: ready-stock pickup gets false capacity conflict",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: frozen pickup uses stored null readiness",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: customer block can restart inside old span",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 2}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: closed pickup order booking accepted",
+      "passed": true,
+      "detail": "test output=DO; f; ROLLBACK"
     },
     {
       "name": "mutation: disable freeze",
@@ -371,37 +496,37 @@
     {
       "name": "rollback restores create_customer_order",
       "passed": true,
-      "detail": "definition body matches production reference"
+      "detail": "definition body matches SQL fixture"
     },
     {
       "name": "rollback restores create_shopee_order",
       "passed": true,
-      "detail": "definition body matches production reference"
+      "detail": "definition body matches SQL fixture"
     },
     {
       "name": "rollback restores kmo_day_has_capacity",
       "passed": true,
-      "detail": "definition body matches production reference"
+      "detail": "definition body matches SQL fixture"
     },
     {
       "name": "rollback restores get_schedule_health",
       "passed": true,
-      "detail": "definition body matches production reference"
+      "detail": "definition body matches SQL fixture"
     },
     {
       "name": "rollback restores get_upcoming_queue_density",
       "passed": true,
-      "detail": "definition body matches production reference"
+      "detail": "definition body matches SQL fixture"
     },
     {
       "name": "rollback restores rebuild_production_schedule",
       "passed": true,
-      "detail": "definition body matches production reference"
+      "detail": "definition body matches SQL fixture"
     },
     {
       "name": "rollback restores update_order_status",
       "passed": true,
-      "detail": "definition body matches production reference"
+      "detail": "definition body matches SQL fixture"
     }
   ]
 }

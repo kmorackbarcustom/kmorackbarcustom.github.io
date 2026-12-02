@@ -132,7 +132,7 @@ create trigger kmo_order_audit_after_change after insert or update on public.ord
 create or replace function public.kmo_order_replan()
 returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
 declare
- cap numeric; rec record; d date; last_day date; first_day date; candidate date; remaining numeric; chunk numeric; load numeric;
+ cap numeric; lead_days integer; rec record; d date; last_day date; first_day date; candidate date; remaining numeric; chunk numeric; load numeric; effective_ready date;
  existing_days date[]; units numeric; ready date; prod_days integer; warnings jsonb; moved_count integer:=0; changed boolean;
  old_start date; old_due date; old_ready date; old_days integer; old_unit numeric; old_alloc jsonb; alloc jsonb;
 begin
@@ -144,7 +144,6 @@ begin
   where o.id=pa.order_id and lower(coalesce(o.status,'')) in ('done','completed','cancelled','canceled') and pa.work_date>public.kmo_today();
  update public.kmo_queue_events e set resolved_at=now()
   where e.resolved_at is null and exists(select 1 from public.orders o where o.id=e.order_id and lower(coalesce(o.status,'')) in ('done','completed','cancelled','canceled'));
- update public.kmo_queue_events set resolved_at=now() where resolved_at is null and kind in ('due_shifted','due_before_ready');
 
  -- Frozen orders and ready stock are immutable inputs. Rebuild movable future allocations.
  create temporary table if not exists pg_temp.kmo_replan_keep(order_id uuid primary key) on commit drop;
@@ -154,6 +153,9 @@ begin
    where pa.work_date<=public.kmo_today() and lower(coalesce(o.status,'')) not in ('done','completed','cancelled','canceled');
  insert into pg_temp.kmo_replan_keep select o.id from public.orders o where lower(coalesce(o.status,''))='in_progress' on conflict do nothing;
  insert into pg_temp.kmo_replan_keep select o.id from public.orders o where o.ready_stock on conflict do nothing;
+ update public.kmo_queue_events e set resolved_at=now()
+  where e.resolved_at is null and e.kind in ('due_shifted','due_before_ready')
+    and exists(select 1 from pg_temp.kmo_replan_keep k where k.order_id=e.order_id);
  create temporary table if not exists pg_temp.kmo_replan_original(order_id uuid,work_date date,units numeric,source text) on commit drop;
  truncate pg_temp.kmo_replan_original;
  insert into pg_temp.kmo_replan_original
@@ -175,8 +177,17 @@ begin
    units:=(public.kmo_queue_units_from_items(rec.items)->>'units')::numeric;
    old_alloc:=coalesce((select jsonb_agg(jsonb_build_array(pa.work_date,pa.units) order by pa.work_date) from pg_temp.kmo_replan_original pa where pa.order_id=rec.id),'[]'::jsonb);
    select min(work_date),max(work_date),count(*)::integer into first_day,last_day,prod_days from public.production_allocations where order_id=rec.id and work_date>public.kmo_today();
-   -- start at the latest possible production day and fill backward across open days.
-   candidate:=case when rec.shopee_deadline is null then null else public.kmo_queue_workday_add(rec.shopee_deadline,-3) end;
+   -- Find the latest workday whose configured ready date meets the deadline.
+   candidate:=null;
+   if rec.shopee_deadline is not null then
+     select coalesce((select (config_value#>>'{}')::integer from public.kmo_queue_config where config_key='post_work_days'),1)
+       + coalesce((select (config_value#>>'{}')::integer from public.kmo_queue_config where config_key='paint_days'),1) + 1 into lead_days;
+     d:=rec.shopee_deadline;
+     while d>public.kmo_today() loop
+       if public.kmo_queue_is_workday(d) and public.kmo_queue_workday_add(d,lead_days)<=rec.shopee_deadline then candidate:=d; exit; end if;
+       d:=d-1;
+     end loop;
+   end if;
    changed:=false; remaining:=units; alloc:='[]'::jsonb;
    if candidate is not null and candidate>public.kmo_today() then
      d:=candidate;
@@ -204,21 +215,25 @@ begin
        d:=d+1;
      end loop;
      if remaining>0 then raise exception 'Production queue cannot fit order %',rec.id; end if;
-     update public.kmo_queue_events set resolved_at=now() where order_id=rec.id and kind='shopee_late' and resolved_at is null
-       and detail->>'deadline' is distinct from rec.shopee_deadline::text;
-     perform public.kmo_queue_emit(rec.id,case when rec.shopee_deadline is null then 'shopee_missing_deadline' else 'shopee_late' end,
-       jsonb_build_object('deadline',rec.shopee_deadline));
-     update public.kmo_queue_events set resolved_at=now() where order_id=rec.id and resolved_at is null
-       and kind=case when rec.shopee_deadline is null then 'shopee_late' else 'shopee_missing_deadline' end;
-   else
-     update public.kmo_queue_events set resolved_at=now() where order_id=rec.id and kind in ('shopee_late','shopee_missing_deadline') and resolved_at is null;
    end if;
    select min(work_date),max(work_date),count(*)::integer into first_day,last_day,prod_days from public.production_allocations where order_id=rec.id and work_date>public.kmo_today();
    ready:=case when last_day is null then null else public.kmo_queue_ready_date(last_day) end;
    select coalesce(jsonb_agg(jsonb_build_array(pa.work_date,pa.units) order by pa.work_date),'[]'::jsonb) into alloc from public.production_allocations pa where pa.order_id=rec.id and pa.work_date>public.kmo_today();
-   update public.orders set unit=units,start_date=first_day,ready_date=ready,production_days=coalesce(prod_days,0),
-      due_date=case when due_date is null then ready else due_date end
-    where id=rec.id and (unit is distinct from units or start_date is distinct from first_day or ready_date is distinct from ready or production_days is distinct from coalesce(prod_days,0) or (due_date is null and ready is not null));
+   update public.orders set unit=units,start_date=first_day,ready_date=ready,production_days=coalesce(prod_days,0)
+    where id=rec.id and (unit is distinct from units or start_date is distinct from first_day or ready_date is distinct from ready or production_days is distinct from coalesce(prod_days,0));
+   if rec.shopee_deadline is null then
+     update public.kmo_queue_events set resolved_at=now() where order_id=rec.id and kind='shopee_late' and resolved_at is null;
+     perform public.kmo_queue_emit(rec.id,'shopee_missing_deadline',jsonb_build_object('deadline',null));
+   else
+     update public.kmo_queue_events set resolved_at=now() where order_id=rec.id and kind='shopee_missing_deadline' and resolved_at is null;
+     update public.kmo_queue_events set resolved_at=now() where order_id=rec.id and kind='shopee_late' and resolved_at is null
+       and detail->>'deadline' is distinct from rec.shopee_deadline::text;
+     if ready is not null and ready>rec.shopee_deadline then
+       perform public.kmo_queue_emit(rec.id,'shopee_late',jsonb_build_object('deadline',rec.shopee_deadline));
+     else
+       update public.kmo_queue_events set resolved_at=now() where order_id=rec.id and kind='shopee_late' and resolved_at is null;
+     end if;
+   end if;
    if old_alloc is distinct from alloc then moved_count:=moved_count+1; end if;
  end loop;
 
@@ -265,11 +280,20 @@ begin
    update public.orders set unit=units,start_date=first_day,ready_date=ready,due_date=ready,production_days=coalesce(prod_days,0)
     where id=rec.id and (unit is distinct from units or start_date is distinct from first_day or ready_date is distinct from ready or due_date is distinct from ready or production_days is distinct from coalesce(prod_days,0));
    if old_alloc is distinct from alloc then moved_count:=moved_count+1; end if;
-   if old_due is distinct from ready and ready is not null then perform public.kmo_queue_emit(rec.id,'due_shifted',jsonb_build_object('old_due_date',old_due,'new_due_date',ready)); end if;
+   if old_due is not null and old_due is distinct from ready and ready is not null then perform public.kmo_queue_emit(rec.id,'due_shifted',jsonb_build_object('old_due_date',old_due,'new_due_date',ready)); end if;
  end loop;
  update public.orders o set ready_date=null
   where exists(select 1 from pg_temp.kmo_replan_keep k where k.order_id=o.id)
     and not o.ready_stock and o.ready_date is not null;
+ -- Keep warning state until the changed condition is gone, or the order is frozen/closed.
+ update public.kmo_queue_events e set resolved_at=now()
+  where e.resolved_at is null and e.kind='due_shifted'
+    and (not exists(select 1 from public.orders o where o.id=e.order_id and o.due_date=(e.detail->>'new_due_date')::date)
+      or exists(select 1 from pg_temp.kmo_replan_keep k where k.order_id=e.order_id));
+ update public.kmo_queue_events e set resolved_at=now()
+  where e.resolved_at is null and e.kind='due_before_ready'
+    and (not exists(select 1 from public.orders o where o.id=e.order_id and o.ready_date is not null and (e.detail->>'requested_due')::date<o.ready_date)
+      or exists(select 1 from pg_temp.kmo_replan_keep k where k.order_id=e.order_id));
 
  -- Unknown and empty item labels are visible to staff.
  for rec in select o.id,o.items,o.ready_stock from public.orders o where lower(coalesce(o.status,'')) not in ('done','completed','cancelled','canceled') loop
@@ -283,9 +307,16 @@ begin
   where ready_stock and lower(coalesce(status,'')) not in ('done','completed','cancelled','canceled')
     and (start_date is not null or ready_date is distinct from public.kmo_today() or production_days is distinct from 0 or unit is distinct from (public.kmo_queue_units_from_items(items)->>'units')::numeric);
  -- Flag reservations made impossible by a changed queue; never remove a booking automatically.
- for rec in select p.order_id,p.pickup_date,o.ready_date from public.kmo_queue_pickups p join public.orders o on o.id=p.order_id loop
-   if (rec.ready_date is not null and rec.ready_date>rec.pickup_date) or (select coalesce(sum(pa.units),0) from public.production_allocations pa where pa.work_date=rec.pickup_date)>=cap then
-     perform public.kmo_queue_emit(rec.order_id,'pickup_conflict',jsonb_build_object('pickup_date',rec.pickup_date,'ready_date',rec.ready_date));
+ for rec in select p.order_id,p.pickup_date,o.ready_date,o.ready_stock,o.status from public.kmo_queue_pickups p join public.orders o on o.id=p.order_id
+   where lower(coalesce(o.status,'')) not in ('done','completed','cancelled','canceled') loop
+   effective_ready:=rec.ready_date;
+   if effective_ready is null then
+     select max(work_date) into last_day from public.production_allocations where order_id=rec.order_id;
+     effective_ready:=case when last_day is null then public.kmo_today() else public.kmo_queue_ready_date(last_day) end;
+   end if;
+   if (effective_ready is not null and effective_ready>rec.pickup_date)
+      or (not rec.ready_stock and (select coalesce(sum(pa.units),0) from public.production_allocations pa where pa.work_date=rec.pickup_date)>=cap) then
+     perform public.kmo_queue_emit(rec.order_id,'pickup_conflict',jsonb_build_object('pickup_date',rec.pickup_date,'ready_date',effective_ready));
    else update public.kmo_queue_events set resolved_at=now() where order_id=rec.order_id and kind='pickup_conflict' and resolved_at is null; end if;
  end loop;
  return jsonb_build_object('ok',true,'changed_count',moved_count);
@@ -320,7 +351,7 @@ returns jsonb language plpgsql security definer set search_path=public,pg_temp a
 declare o public.orders%rowtype; ready date; last_work date; cap numeric; daily integer; begin
  perform pg_advisory_xact_lock(hashtext('kmo_production_schedule'));
  select * into o from public.orders where id=p_order;
- if not found or coalesce(o.delivery_type,'')<>'pickup' then raise exception 'Order is not available for pickup'; end if;
+ if not found or coalesce(o.delivery_type,'')<>'pickup' or lower(coalesce(o.status,'')) in ('done','completed','cancelled','canceled') then raise exception 'Order is not available for pickup'; end if;
  if o.ready_date is not null then ready:=o.ready_date;
  else select max(work_date) into last_work from public.production_allocations where order_id=p_order;
    ready:=case when last_work is null then public.kmo_today() else public.kmo_queue_ready_date(last_work) end;
