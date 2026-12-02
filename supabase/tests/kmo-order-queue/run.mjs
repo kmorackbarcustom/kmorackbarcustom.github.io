@@ -25,6 +25,8 @@ const psql = (sql, allowFail = false) => {
   if (!allowFail && r.status !== 0) throw new Error(`psql failed:\n${r.stderr || r.stdout}`);
   return { status: r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 };
+const psqlLoose = (sql, database = 'postgres') => spawnSync(exe('psql'), ['-X','-v','VERBOSITY=verbose','-At','-d',database], { encoding:'utf8',input:sql,env:{...env,PGCLIENTENCODING:'UTF8'} });
+const publicCatalogSnapshot = () => psql(`select md5(coalesce(string_agg(oid||':'||pg_get_functiondef(oid)||':'||coalesce(proacl::text,'null')||':'||coalesce(proconfig::text,'null'),E'\\n' order by oid),'')) from pg_proc where pronamespace='public'::regnamespace`).stdout;
 const fileSql = (path) => readFileSync(path, 'utf8').split('\r\n').join('\n');
 const results = [];
 const record = (name, ok, detail = '') => results.push({ name, passed: Boolean(ok), detail: String(detail) });
@@ -42,10 +44,23 @@ const order = (n, items = ['แคชบาร์'], opts = {}) => {
   return uuid;
 };
 const alloc = (uuid, day, units, source = 'customer') => psql(`insert into public.production_allocations(order_id,work_date,units,source) values (${q(uuid)}::uuid,${q(day)}::date,${units},${q(source)})`);
+const prodAclFunctions = ['create_customer_order(jsonb)','create_shopee_order(jsonb)','get_schedule_health()','rebuild_production_schedule()','update_order_status(uuid,text)','update_shopee_deadline(uuid,date)','get_upcoming_queue_density(date,integer)'];
+const aclMatrixSql = `select p.proname||'('||replace(oidvectortypes(p.proargtypes),' ','')||')' signature,
+  has_function_privilege('anon',p.oid,'execute') anon_ok,
+  has_function_privilege('authenticated',p.oid,'execute') auth_ok,
+  has_function_privilege('service_role',p.oid,'execute') service_ok,
+  exists(select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where a.grantee=0 and a.privilege_type='EXECUTE') public_ok
+ from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='public' and (p.proname||'('||replace(oidvectortypes(p.proargtypes),' ','')||')')=any(${`array[${prodAclFunctions.map(q).join(',')}]`}) order by signature`;
+const prodAclCheck = `select count(*)=7 and bool_and(
+  case when signature in ('create_customer_order(jsonb)','create_shopee_order(jsonb)','get_schedule_health()')
+    then anon_ok and auth_ok and service_ok and public_ok
+    else not anon_ok and not auth_ok and service_ok and not public_ok end
+ ) from (${aclMatrixSql}) acl`;
 
 const extractDefs = () => {
   const source = fileSql(defs);
-  const names = ['kmo_insert_order_from_payload','create_customer_order','create_shopee_order'];
+  const names = ['kmo_insert_order_from_payload','create_customer_order','create_shopee_order','update_shopee_deadline','get_schedule_health','get_upcoming_queue_density','kmo_day_has_capacity','rebuild_production_schedule','update_order_status'];
   return names.map((name) => {
     const start = source.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
     if (start < 0) throw new Error(`Definition missing from SQL fixture: ${name}`);
@@ -76,6 +91,9 @@ create policy orders_limited_writer_read on public.orders for select to limited_
 create function public.kmo_today() returns date language sql stable as $$ select date '2026-12-07' $$;
 create function public.kmo_closed_weekdays() returns integer[] language sql immutable as $$ select array[2]::integer[] $$;
 `;
+const prodAclSetupSql = `revoke all on function public.create_customer_order(jsonb),public.create_shopee_order(jsonb),public.get_schedule_health(),public.rebuild_production_schedule(),public.update_order_status(uuid,text),public.update_shopee_deadline(uuid,date),public.get_upcoming_queue_density(date,integer) from public,anon,authenticated,service_role;
+grant execute on function public.create_customer_order(jsonb),public.create_shopee_order(jsonb),public.get_schedule_health() to public,anon,authenticated,service_role;
+grant execute on function public.rebuild_production_schedule(),public.update_order_status(uuid,text),public.update_shopee_deadline(uuid,date),public.get_upcoming_queue_density(date,integer) to service_role;`;
 
 try {
   if (!pgBin) throw new Error('KMO_PG_BIN is required and must point to the PostgreSQL executable directory.');
@@ -87,10 +105,54 @@ try {
   run(exe('pg_ctl'), ['-D', data, '-o', `-p ${port} -h 127.0.0.1 -k "${socket}"`, '-l', join(data, 'server.log'), 'start'], { stdio: 'ignore' });
   psql(fixture);
   psql(extractDefs());
+  psql(prodAclSetupSql);
+  check('fixture starts with the documented live ACL matrix',prodAclCheck);
   const posixMigrationPath=migration.replaceAll('\\','/');
   const pathRead=fileSql(posixMigrationPath)===fileSql(migration);
   psql(fileSql(posixMigrationPath).replaceAll('\n','\r\n')); psql(fileSql(migration));
   record('migration applies twice', true);
+  check('migration leaves the documented live ACL matrix',prodAclCheck);
+  const scheduleSnapshotBefore=publicCatalogSnapshot();
+  const guardedSchedule=psqlLoose(fileSql(resolve(root,'supabase/schedule_rpc.sql')));
+  const scheduleSnapshotAfter=publicCatalogSnapshot();
+  record('schedule_rpc.sql aborts atomically when T3 is present',/retired|replaced by migration 20261202150000_kmo_order_queue_central/i.test(guardedSchedule.stderr) && scheduleSnapshotBefore===scheduleSnapshotAfter,
+    scheduleSnapshotBefore===scheduleSnapshotAfter?'public function definitions and ACLs unchanged after guard failure':'public function catalog changed');
+  check('deadline RPC is service-role only',"has_function_privilege('service_role','public.kmo_shopee_set_deadline(uuid,date,text)','execute') and not has_function_privilege('anon','public.kmo_shopee_set_deadline(uuid,date,text)','execute') and not has_function_privilege('authenticated','public.kmo_shopee_set_deadline(uuid,date,text)','execute') and not exists(select 1 from aclexplode((select proacl from pg_proc where oid='public.kmo_shopee_set_deadline(uuid,date,text)'::regprocedure)) a where a.grantee=0 and a.privilege_type='EXECUTE')");
+  check('deadline RPC takes schedule lock before reading or mutating orders',`(select position('perform pg_advisory_xact_lock(hashtext(''kmo_production_schedule''))' in prosrc)<position('select * into o from public.orders' in prosrc) from pg_proc where oid='public.kmo_shopee_set_deadline(uuid,date,text)'::regprocedure)`);
+  clean();
+  record('deadline RPC raises when order is missing',psql(`select public.kmo_shopee_set_deadline('${id(800)}'::uuid,'2026-12-07',null)`,true).status!==0);
+  clean(); const notShop=order(801,['แคชบาร์']);
+  record('deadline RPC raises for non-Shopee order',psql(`select public.kmo_shopee_set_deadline(${q(notShop)}::uuid,'2026-12-07',null)`,true).status!==0);
+  clean(); const closedShop=order(802,['แคชบาร์'],{channel:'Shopee',priority:'shopee',status:'cancelled'});
+  record('deadline RPC raises for closed order',psql(`select public.kmo_shopee_set_deadline(${q(closedShop)}::uuid,'2026-12-07',null)`,true).status!==0);
+  clean(); const nullDate=order(803,['แคชบาร์'],{channel:'Shopee',priority:'shopee'});
+  record('deadline RPC raises for null date',psql(`select public.kmo_shopee_set_deadline(${q(nullDate)}::uuid,null,null)`,true).status!==0);
+  clean(); const pastDate=order(804,['แคชบาร์'],{channel:'Shopee',priority:'shopee'});
+  record('deadline RPC raises for past date',psql(`select public.kmo_shopee_set_deadline(${q(pastDate)}::uuid,'2026-12-06',null)`,true).status!==0);
+  clean(); const todayShop=order(805,['แร็ค'],{channel:'Shopee',priority:'shopee'});
+  const todayResult=JSON.parse(psql(`select public.kmo_shopee_set_deadline(${q(todayShop)}::uuid,'2026-12-07','operator')`).stdout);
+  check('deadline RPC accepts today and returns required fields',`(${q(JSON.stringify(Object.keys(todayResult).sort()))}::jsonb @> '["id","order_id","shopee_deadline","due_date","start_date","ready_date","work_days","warnings"]'::jsonb) and (select shopee_deadline='2026-12-07' and due_date='2026-12-07' from orders where id=${q(todayShop)}::uuid)`);
+  check('deadline RPC records staff actor and source',`exists(select 1 from kmo_order_audit where order_id=${q(todayShop)}::uuid and field='shopee_deadline' and actor='operator' and source='staff')`);
+  check('deadline RPC returns string warning array',`jsonb_typeof(${q(JSON.stringify(todayResult.warnings))}::jsonb)='array' and not exists(select 1 from jsonb_array_elements(${q(JSON.stringify(todayResult.warnings))}::jsonb) x where jsonb_typeof(x)<>'string')`);
+  clean(); const holidayShop=order(806,['แร็ค'],{channel:'Shopee',priority:'shopee'}); psql("insert into holidays(date) values('2026-12-10')");
+  check('deadline RPC accepts holiday target date',`(public.kmo_shopee_set_deadline(${q(holidayShop)}::uuid,'2026-12-10',null)->>'shopee_deadline')::date='2026-12-10'`); psql('truncate holidays restart identity');
+  clean(); const wrapShop=order(807,['แร็ค'],{channel:'Shopee',priority:'shopee'});
+  const wrapped=JSON.parse(psql(`select public.update_shopee_deadline(${q(wrapShop)}::uuid,'2026-12-15')`).stdout);
+  check('legacy deadline RPC is a wrapper with identical response fields',`(public.update_shopee_deadline(${q(wrapShop)}::uuid,'2026-12-15') ?& array['id','order_id','shopee_deadline','due_date','start_date','ready_date','work_days','warnings']) and (public.kmo_shopee_set_deadline(${q(wrapShop)}::uuid,'2026-12-15',null)=public.update_shopee_deadline(${q(wrapShop)}::uuid,'2026-12-15'))`);
+  record('legacy wrapper returns JSON object',wrapped && Array.isArray(wrapped.warnings));
+  clean(); const frozenLate=order(808,['แร็ค'],{channel:'Shopee',priority:'shopee',status:'in_progress'}); alloc(frozenLate,'2026-12-04',0.5,'shopee'); alloc(frozenLate,'2026-12-08',0.5,'shopee');
+  const frozenLateResult=JSON.parse(psql(`select public.kmo_shopee_set_deadline(${q(frozenLate)}::uuid,'2026-12-10',null)`).stdout);
+  check('frozen Shopee stays allocated and calculates late readiness from all allocation dates',`(select count(*)=2 and max(work_date)='2026-12-08' from production_allocations where order_id=${q(frozenLate)}::uuid) and (select ready_date is null from orders where id=${q(frozenLate)}::uuid) and ${q(frozenLateResult.ready_date)}::date='2026-12-11' and exists(select 1 from kmo_queue_events where order_id=${q(frozenLate)}::uuid and kind='shopee_late' and resolved_at is null and detail->>'deadline'='2026-12-10')`);
+  clean(); const frozenOnTime=order(809,['แร็ค'],{channel:'Shopee',priority:'shopee',status:'in_progress'}); alloc(frozenOnTime,'2026-12-04',0.5,'shopee'); alloc(frozenOnTime,'2026-12-08',0.5,'shopee');
+  const frozenOnTimeResult=JSON.parse(psql(`select public.kmo_shopee_set_deadline(${q(frozenOnTime)}::uuid,'2026-12-15',null)`).stdout);
+  check('frozen Shopee on-time date resolves late warning and does not move allocation',`(select count(*)=2 from production_allocations where order_id=${q(frozenOnTime)}::uuid) and ${q(frozenOnTimeResult.ready_date)}::date='2026-12-11' and not exists(select 1 from kmo_queue_events where order_id=${q(frozenOnTime)}::uuid and kind='shopee_late' and resolved_at is null)`);
+  clean(); const readyShop=order(810,['แร็ค'],{channel:'Shopee',priority:'shopee',ready_stock:true});
+  const readyResult=JSON.parse(psql(`select public.kmo_shopee_set_deadline(${q(readyShop)}::uuid,'2026-12-15',null)`).stdout);
+  check('ready-stock Shopee readiness is today and work days exclude today',`${q(readyResult.ready_date)}::date='2026-12-07' and jsonb_array_length(${q(JSON.stringify(readyResult.work_days))}::jsonb)=0`);
+  clean(); const noteOrder=JSON.parse(psql(`select public.kmo_order_submit('{"items":["แร็ค"],"note":"  ติดตั้งพิเศษ  "}','Line')`).stdout);
+  check('order note is trimmed and does not add product units',`(select note='ติดตั้งพิเศษ' and unit=0.5 and items=array['แร็ค']::text[] from orders where id=${q(noteOrder.id)}::uuid)`);
+  clean(); const blankNote=JSON.parse(psql(`select public.kmo_order_submit('{"items":["แร็ค"],"note":"   "}','Line')`).stdout);
+  check('blank note is stored as null without changing units',`(select note is null and unit=0.5 from orders where id=${q(blankNote.id)}::uuid)`);
   record('POSIX-style separators and CRLF source are portable',pathRead,'same migration read through slash path; first application used CRLF input');
   const allUnits = psql(`select public.kmo_queue_units_from_items(array['แคชบาร์','แร็คท้าย','บาร์เสริม','ค้ำท้าย'])`).stdout;
   record('item weights sum to 2.0', JSON.parse(allUnits).units === 2, allUnits);
@@ -175,7 +237,7 @@ try {
   psql(`set role limited_writer; select set_config('request.jwt.claims','{"role":"limited_writer"}',false); update orders set status='in_progress' where id=${q(submitted.id)}::uuid`);
   check('definer audit trigger writes for orders updater without audit grant',`exists(select 1 from kmo_order_audit where order_id=${q(submitted.id)}::uuid and field='status' and old_value='pending' and new_value='in_progress' and actor like '%limited_writer%')`,psql(`select coalesce(json_agg(row_to_json(a)),'[]') from kmo_order_audit a where order_id=${q(submitted.id)}::uuid`).stdout);
   check('events and audit RLS grants are restricted', `not has_table_privilege('anon','kmo_queue_events','select') and not has_table_privilege('authenticated','kmo_order_audit','select') and has_table_privilege('service_role','kmo_queue_config','select')`);
-  check('new RPC grant matrix is service-role only and legacy execute grants remain', `has_function_privilege('service_role','public.kmo_order_replan()','execute') and not has_function_privilege('anon','public.kmo_order_replan()','execute') and not has_function_privilege('anon','public.kmo_order_submit(jsonb,text)','execute') and not has_function_privilege('authenticated','public.kmo_queue_book_pickup(uuid,date)','execute') and not has_function_privilege('anon','public.kmo_queue_ready_date(date)','execute') and has_function_privilege('anon','public.create_customer_order(jsonb)','execute') and has_function_privilege('anon','public.create_shopee_order(jsonb)','execute') and has_function_privilege('anon','public.rebuild_production_schedule()','execute') and has_function_privilege('anon','public.update_order_status(uuid,text)','execute')`);
+  check('internal RPC grants are service-role only and public intake remains available', `has_function_privilege('service_role','public.kmo_order_replan()','execute') and not has_function_privilege('anon','public.kmo_order_replan()','execute') and not has_function_privilege('anon','public.kmo_order_submit(jsonb,text)','execute') and not has_function_privilege('authenticated','public.kmo_queue_book_pickup(uuid,date)','execute') and not has_function_privilege('anon','public.kmo_queue_ready_date(date)','execute') and has_function_privilege('anon','public.create_customer_order(jsonb)','execute') and has_function_privilege('anon','public.create_shopee_order(jsonb)','execute') and not has_function_privilege('anon','public.rebuild_production_schedule()','execute') and not has_function_privilege('anon','public.update_order_status(uuid,text)','execute')`);
   for (const role of ['anon','authenticated']) {
     const denied=psql(`set role ${role}; select public.kmo_order_replan()`,true);
     record(`${role} cannot invoke replan`,denied.status!==0);
@@ -311,6 +373,16 @@ try {
     {label:'idempotence changes allocation',from:'if old_alloc is distinct from alloc then moved_count:=moved_count+1; end if;',to:"insert into public.kmo_queue_events(order_id,kind,detail) values(rec.id,'due_shifted',jsonb_build_object('mutation',clock_timestamp())); if old_alloc is distinct from alloc then moved_count:=moved_count+1; end if;",setup:`insert into orders(id,order_id,channel,status,items) values('${id(911)}','M911','Line','pending',array['แคชบาร์']); select public.kmo_order_replan(); create temp table mutation_baseline as select count(*) n from kmo_queue_events;`,test:`select public.kmo_order_replan(); select (select n from mutation_baseline)=(select count(*) from kmo_queue_events)`},
     {label:'anon wrapper accepts ready-stock bypass',from:"(p_payload-'actor'-'source'-'ready_stock')||jsonb_build_object('ready_stock',false),'customer'",to:"p_payload,'customer'",setup:`set role anon; select public.create_customer_order('{"order_id":"MUT-WRAPPER","items":["แคชบาร์"],"ready_stock":true}'); reset role;`,test:"select not (select ready_stock from orders where order_id='MUT-WRAPPER')"},
     {label:'ready stock consumes mechanic capacity',from:"update public.orders set start_date=null,due_date=case when lower(coalesce(channel,''))='shopee' or lower(coalesce(priority,''))='shopee' then due_date else public.kmo_today() end,",to:"insert into public.production_allocations(order_id,work_date,units,source) select id,public.kmo_today()+1,1,'customer' from public.orders where ready_stock on conflict(order_id,work_date) do update set units=excluded.units; update public.orders set start_date=null,due_date=case when lower(coalesce(channel,''))='shopee' or lower(coalesce(priority,''))='shopee' then due_date else public.kmo_today() end,",setup:`insert into orders(id,order_id,channel,status,items,ready_stock) values('${id(912)}','M912','Line','pending',array['แคชบาร์'],true); select public.kmo_order_replan();`,test:`select not exists(select 1 from production_allocations where order_id='${id(912)}')`},
+    {label:'deadline RPC accepts non-Shopee orders',from:"if lower(coalesce(o.channel,''))<>'shopee' and lower(coalesce(o.priority,''))<>'shopee' then raise exception 'Order is not a Shopee order'; end if;",to:"if false then raise exception 'Order is not a Shopee order'; end if;",setup:`insert into orders(id,order_id,channel,status,items) values('${id(931)}','M931','Line','pending',array['แร็ค']);`,test:`select public.kmo_shopee_set_deadline('${id(931)}','2026-12-07',null) is null`},
+    {label:'deadline RPC accepts closed orders',from:"if lower(coalesce(o.status,'')) in ('done','completed','cancelled','canceled') then raise exception 'Order is closed'; end if;",to:"if false then raise exception 'Order is closed'; end if;",setup:`insert into orders(id,order_id,channel,status,priority,items) values('${id(932)}','M932','Shopee','cancelled','shopee',array['แร็ค']);`,test:`select public.kmo_shopee_set_deadline('${id(932)}','2026-12-07',null) is null`},
+    {label:'deadline RPC accepts null date',from:"if p_date is null then raise exception 'Shopee deadline is required'; end if;",to:"if false then raise exception 'Shopee deadline is required'; end if;",setup:`insert into orders(id,order_id,channel,status,priority,items) values('${id(933)}','M933','Shopee','pending','shopee',array['แร็ค']);`,test:`select public.kmo_shopee_set_deadline('${id(933)}',null,null) is null`},
+    {label:'deadline RPC accepts a past date',from:"if p_date<public.kmo_today() then raise exception 'Shopee deadline cannot be in the past'; end if;",to:"if false then raise exception 'Shopee deadline cannot be in the past'; end if;",setup:`insert into orders(id,order_id,channel,status,priority,items) values('${id(934)}','M934','Shopee','pending','shopee',array['แร็ค']);`,test:`select public.kmo_shopee_set_deadline('${id(934)}','2026-12-06',null) is null`},
+    {label:'deadline RPC does not set due_date to the requested date',from:'set shopee_deadline=p_date,due_date=p_date where id=p_order;',to:'set shopee_deadline=p_date,due_date=null where id=p_order;',setup:`insert into orders(id,order_id,channel,status,priority,items) values('${id(935)}','M935','Shopee','pending','shopee',array['แร็ค']);`,test:`select coalesce((public.kmo_shopee_set_deadline('${id(935)}','2026-12-15',null)->>'due_date')::date='2026-12-15',false)`},
+    {label:'frozen readiness includes past allocations',from:'select public.kmo_queue_ready_date(max(work_date)) from public.production_allocations where order_id=p_order',to:'select public.kmo_queue_ready_date(max(work_date)) from public.production_allocations where order_id=p_order and work_date>public.kmo_today()',setup:`insert into orders(id,order_id,channel,status,priority,items) values('${id(936)}','M936','Shopee','in_progress','shopee',array['แร็ค']); insert into production_allocations(order_id,work_date,units,source) values('${id(936)}','2026-12-04',0.5,'shopee');`,test:`select coalesce((public.kmo_shopee_set_deadline('${id(936)}','2026-12-15',null)->>'ready_date')::date='2026-12-09',false)`},
+    {label:'frozen deadline update writes ready_date to orders',from:'if is_frozen then\n   ready:=case',to:'if is_frozen then\n   update public.orders set ready_date=public.kmo_today() where id=p_order;\n   ready:=case',setup:`insert into orders(id,order_id,channel,status,priority,items) values('${id(937)}','M937','Shopee','in_progress','shopee',array['แร็ค']); insert into production_allocations(order_id,work_date,units,source) values('${id(937)}','2026-12-04',0.5,'shopee');`,test:`select public.kmo_shopee_set_deadline('${id(937)}','2026-12-15',null); select ready_date is null from orders where id='${id(937)}'`},
+    {label:'deadline wrapper returns only the legacy payload',from:'select public.kmo_shopee_set_deadline(p_order_id,p_deadline,null)',to:"select '{}'::jsonb",setup:`insert into orders(id,order_id,channel,status,priority,items) values('${id(938)}','M938','Shopee','pending','shopee',array['แร็ค']);`,test:`select public.update_shopee_deadline('${id(938)}','2026-12-15') ?& array['id','order_id','shopee_deadline','due_date','start_date','ready_date','work_days','warnings']`},
+    {label:'order submit does not store trimmed note',from:"note=nullif(btrim(payload->>'note'),'')",to:'note=null',setup:'',test:`select (public.kmo_order_submit('{"items":["แร็ค"],"note":"note text"}','Line')->>'units')::numeric=0.5 and exists(select 1 from orders where note='note text')`},
+    {label:'Shopee deadline wrapper grants public access',from:'public.kmo_shopee_set_deadline(uuid,date,text),public.update_shopee_deadline(uuid,date),public.rebuild_production_schedule(),public.update_order_status(uuid,text),public.get_upcoming_queue_density(date,integer) to service_role;',to:'public.kmo_shopee_set_deadline(uuid,date,text),public.update_shopee_deadline(uuid,date),public.rebuild_production_schedule(),public.update_order_status(uuid,text),public.get_upcoming_queue_density(date,integer) to service_role,anon;',setup:'',test:"select not has_function_privilege('anon','public.update_shopee_deadline(uuid,date)','execute')"},
   ];
   const mutationRows=[];
   for (const m of mutants) {
@@ -323,6 +395,30 @@ try {
     mutationRows.push({label:m.label,failed,detail:testRun.status!==0?(testRun.stderr||testRun.stdout).slice(-400):`test output=${testRun.stdout.split(/\r?\n/).filter(Boolean).slice(-3).join('; ')}`});
   }
   rmSync(mutationPath,{force:true});
+  const uiCases=[
+    {name:'CustomerOrder side rack weight',file:'CustomerOrder.html',probe:s=>s.includes('{id:"side_rack",label:"แร็คข้าง",emoji:"📦",unit:0.5'),mutate:s=>s.replace('{id:"side_rack",label:"แร็คข้าง",emoji:"📦",unit:0.5','{id:"side_rack",label:"แร็คข้าง",emoji:"📦",unit:1')},
+    {name:'CustomerOrder rear rack weight',file:'CustomerOrder.html',probe:s=>s.includes('{id:"rear_rack",label:"แร็คท้าย",emoji:"🎒",unit:0.5'),mutate:s=>s.replace('{id:"rear_rack",label:"แร็คท้าย",emoji:"🎒",unit:0.5','{id:"rear_rack",label:"แร็คท้าย",emoji:"🎒",unit:1')},
+    {name:'CustomerOrder brace weight',file:'CustomerOrder.html',probe:s=>s.includes('{id:"bar",label:"บาร์เสริม / ค้ำท้าย",emoji:"🔧",unit:0.25'),mutate:s=>s.replace('{id:"bar",label:"บาร์เสริม / ค้ำท้าย",emoji:"🔧",unit:0.25','{id:"bar",label:"บาร์เสริม / ค้ำท้าย",emoji:"🔧",unit:0.5')},
+    {name:'CustomerOrder other weight',file:'CustomerOrder.html',probe:s=>s.includes('{id:"other",label:"อื่นๆ",emoji:"✏️",unit:0.5'),mutate:s=>s.replace('{id:"other",label:"อื่นๆ",emoji:"✏️",unit:0.5','{id:"other",label:"อื่นๆ",emoji:"✏️",unit:1')},
+    {name:'CustomerOrder stores and summarizes note outside items',file:'CustomerOrder.html',probe:s=>s.includes('note:S.prefillNoteText&&!S.selected.other?S.prefillNoteText:null')&&s.includes("t('additionalNote')")&&!/function selLabels\(\)\{[^}]*prefillNoteText/.test(s),mutate:s=>s.replace('note:S.prefillNoteText&&!S.selected.other?S.prefillNoteText:null','')},
+    {name:'CustomerOrder estimated date labels in both languages',file:'CustomerOrder.html',probe:s=>s.includes('วันเสร็จโดยประมาณ อาจเลื่อนได้')&&s.includes('Estimated date — may change'),mutate:s=>s.replace('Estimated date — may change','Estimated completion')},
+    {name:'ShopeeOrder rack weights',file:'ShopeeOrder.html',probe:s=>s.includes('{id:"side_rack",  label:"แร็คข้าง", emoji:"📦", unit:0.5}')&&s.includes('{id:"rear_rack",  label:"แร็คท้าย", emoji:"🎒", unit:0.5}'),mutate:s=>s.replace('{id:"side_rack",  label:"แร็คข้าง", emoji:"📦", unit:0.5}','{id:"side_rack",  label:"แร็คข้าง", emoji:"📦", unit:1}')},
+    {name:'ShopeeOrder brace and other weights',file:'ShopeeOrder.html',probe:s=>s.includes('{id:"bar",        label:"บาร์เสริม / ค้ำท้าย", emoji:"🔧", unit:0.25}')&&s.includes('{id:"other",      label:"อื่นๆ / ระบุเพิ่มเติม", emoji:"✏️", unit:0.5}'),mutate:s=>s.replace('{id:"bar",        label:"บาร์เสริม / ค้ำท้าย", emoji:"🔧", unit:0.25}','{id:"bar",        label:"บาร์เสริม / ค้ำท้าย", emoji:"🔧", unit:0.5}')},
+    {name:'ShopeeOrder note is stored and displayed separately',file:'ShopeeOrder.html',probe:s=>s.includes('note: S.itemNote.trim() || null')&&s.includes('["หมายเหตุ", S.itemNote.trim()]')&&!s.includes('if (S.itemNote.trim()) base.push'),mutate:s=>s.replace('note: S.itemNote.trim() || null','')},
+    {name:'AdminOrderDashboard capacity is one unit',file:'AdminOrderDashboard.html',probe:s=>s.includes('const DAILY_UNIT_CAPACITY = 1.0;')&&s.includes('`เกิน ${DAILY_UNIT_CAPACITY}u`'),mutate:s=>s.replace('const DAILY_UNIT_CAPACITY = 1.0;','const DAILY_UNIT_CAPACITY = 2.5;')},
+    {name:'AdminOrderDashboard missing Shopee deadline has no due-date fallback',file:'AdminOrderDashboard.html',probe:s=>s.includes('? order.shopee_deadline\n  : (order.due_date || order.shopee_deadline)')&&!s.includes('order.shopee_deadline || order.due_date'),mutate:s=>s.replace('? order.shopee_deadline\n  : (order.due_date || order.shopee_deadline)','? (order.shopee_deadline || order.due_date)\n  : (order.due_date || order.shopee_deadline)')},
+    {name:'AdminOrderDashboard shows missing deadline explicitly',file:'AdminOrderDashboard.html',probe:s=>s.includes('ยังไม่กรอกวันต้องส่ง'),mutate:s=>s.replace('ยังไม่กรอกวันต้องส่ง','ยังไม่ได้กำหนด')},
+    {name:'AdminOrderDashboard conditionally shows ready date',file:'AdminOrderDashboard.html',probe:s=>s.includes('...(order.ready_date ? [["ของเสร็จประมาณ", fmt(order.ready_date)]] : [])'),mutate:s=>s.replace('...(order.ready_date ? [["ของเสร็จประมาณ", fmt(order.ready_date)]] : [])','')},
+    {name:'AdminOrderDashboard displays deadline RPC errors',file:'AdminOrderDashboard.html',probe:s=>s.includes('deadlineError && e("div", { role: "alert"'),mutate:s=>s.replace('deadlineError && e("div", { role: "alert"','false && e("div", { role: "alert"')},
+    {name:'schedule_rpc has transactional migration guard',file:'supabase/schedule_rpc.sql',probe:s=>s.startsWith('begin;\ndo $$')&&s.includes("to_regprocedure('public.kmo_order_replan()') is not null")&&s.trimEnd().endsWith('commit;'),mutate:s=>s.replace("to_regprocedure('public.kmo_order_replan()') is not null","false")},
+  ];
+  for(const c of uiCases){
+    const source=readFileSync(resolve(root,c.file),'utf8').replaceAll('\r\n','\n');
+    record(`source invariant: ${c.name}`,c.probe(source));
+    const caught=!c.probe(c.mutate(source));
+    mutationRows.push({label:`${c.file}: ${c.name}`,failed:caught,detail:caught?'mutated source violates mapped invariant':'mutated source still satisfies mapped invariant'});
+    record(`mutation: ${c.name}`,caught,mutationRows.at(-1).detail);
+  }
   writeFileSync(join(here,'MUTATION.md'),`# Mutation checks\n\n${mutationRows.filter(x=>x.failed).length}/${mutationRows.length} mutants made their mapped invariant fail.\n\n| Mutation | Result | Test evidence |\n|---|---|---|\n${mutationRows.map(x=>`| ${x.label} | ${x.failed?'RED':'NOT CAUGHT'} | ${x.detail.replaceAll('|','\\|').replaceAll('\n',' ')} |`).join('\n')}\n`);
   for(const row of mutationRows) record(`mutation: ${row.label}`,row.failed,row.detail);
 
@@ -334,6 +430,27 @@ try {
     const actual=normalizeBody(Buffer.from(psql(`select encode(convert_to(p.prosrc,'UTF8'),'base64') from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname=${q(name)}`).stdout,'base64').toString('utf8'));
     const expected=normalizeBody(extractFunctionBody(name));
     record(`rollback restores ${name}`,actual===expected,actual===expected?'definition body matches SQL fixture':'definition differs from SQL fixture');
+  }
+  check('rollback drops the new Shopee deadline RPC',`to_regprocedure('public.kmo_shopee_set_deadline(uuid,date,text)') is null`);
+  check('rollback restores the production ACL matrix',prodAclCheck);
+
+  const legacyDb=`kmo_legacy_${process.pid}`;
+  let legacyCreated=false;
+  try {
+    const createDb=psqlLoose(`create database ${legacyDb}`);
+    if(createDb.status!==0) throw new Error('could not create legacy schedule fixture database');
+    legacyCreated=true;
+    const roleLine='create role service_role nologin bypassrls; create role anon nologin; create role authenticated nologin; create role limited_writer nologin;\n';
+    const legacyFixture=fixture.replace(roleLine,'')+'create table public.bookings(id uuid primary key);\n';
+    const initLegacy=psqlLoose(legacyFixture,legacyDb);
+    if(initLegacy.status!==0 || /ERROR:/i.test(initLegacy.stderr)) throw new Error('legacy schedule fixture setup failed');
+    const scheduleResult=psqlLoose(fileSql(resolve(root,'supabase/schedule_rpc.sql')),legacyDb);
+    const scheduleOk=scheduleResult.status===0 && !/ERROR:/i.test(scheduleResult.stderr);
+    const legacyAcl=psqlLoose(`select not has_function_privilege('anon','public.update_shopee_deadline(uuid,date)','execute') and not has_function_privilege('authenticated','public.update_shopee_deadline(uuid,date)','execute') and has_function_privilege('service_role','public.update_shopee_deadline(uuid,date)','execute') and not has_function_privilege('anon','public.update_order_status(uuid,text)','execute') and not has_function_privilege('anon','public.rebuild_production_schedule()','execute') and to_regprocedure('public.kmo_order_replan()') is null`,legacyDb);
+    record('schedule_rpc.sql runs on a pre-T3 database with bookings stub',scheduleOk,scheduleOk?'legacy SQL completed without errors':'legacy SQL emitted an error');
+    record('legacy schedule_rpc.sql keeps guarded RPCs service-role only',legacyAcl.status===0 && legacyAcl.stdout.trim()==='t',legacyAcl.stdout.trim());
+  } finally {
+    if(legacyCreated) psqlLoose(`drop database ${legacyDb}`);
   }
 } catch (error) {
   record('harness execution',false,error.message);

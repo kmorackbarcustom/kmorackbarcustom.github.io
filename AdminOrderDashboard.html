@@ -130,10 +130,10 @@ const STATUS_CONFIG = {
 const TABS = ["ทั้งหมด", "รอดำเนินการ", "กำลังผลิต", "เสร็จแล้ว", "UID Matching"];
 
 const effectiveDueDate = (order) => order?.priority === "shopee"
-  ? (order.shopee_deadline || order.due_date)
+  ? order.shopee_deadline
   : (order.due_date || order.shopee_deadline);
 const priorityRank = (order) => order?.priority === "shopee" ? 0 : 1;
-const DAILY_UNIT_CAPACITY = 2.5;
+const DAILY_UNIT_CAPACITY = 1.0;
 const todayKey = () => {
   const d = new Date();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -185,6 +185,7 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
   const [editDeadline, setEditDeadline] = useState(false);
   const [shopeeDate, setShopeeDate] = useState(order.shopee_deadline || "");
   const [saving, setSaving] = useState(false);
+  const [deadlineError, setDeadlineError] = useState("");
 
   const handleStatus = async (newStatus) => {
     setSaving(true);
@@ -196,10 +197,11 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
 
   const handleShopeeDeadline = async () => {
     setSaving(true);
+    setDeadlineError("");
     try {
       await onShopeeOverride(order.id, shopeeDate);
       setEditDeadline(false);
-    } catch (e) { alert(e.message); }
+    } catch (e) { setDeadlineError(e.message || "แก้วันส่งไม่สำเร็จ"); }
     finally { setSaving(false); }
   };
 
@@ -261,6 +263,7 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
           ["การชำระ", order.payment_type === "deposit500" ? "มัดจำ 500 บาท" : order.payment_type === "deposit1000" ? "มัดจำ 1,000 บาท" : order.payment_type === "half" ? "มัดจำ 50%" : order.payment_type === "full" ? "เต็มจำนวน" : "—"],
           ["รายการ", items.join(", ") || "—"],
           ["เริ่มผลิต", fmt(order.start_date)],
+          ...(order.ready_date ? [["ของเสร็จประมาณ", fmt(order.ready_date)]] : []),
           ["สร้างเมื่อ", fmtTime(order.created_at)],
           ["LINE UID", order.line_user_id || "ยังไม่ผูก"],
           ["ผูกเมื่อ", fmtTime(order.line_linked_at)],
@@ -307,13 +310,14 @@ function OrderCard({ order, onStatusChange, onShopeeOverride, scheduleHealth }) 
           : e("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
               e("span", { style: { fontSize: 12, color: "#e2e8f0" } },
                 "กำหนดส่ง: ",
-                e("strong", null, order.shopee_deadline ? fmt(order.shopee_deadline) : "ยังไม่ได้กำหนด")
+                e("strong", null, order.shopee_deadline ? fmt(order.shopee_deadline) : "ยังไม่กรอกวันต้องส่ง")
               ),
               e("button", { onClick: () => setEditDeadline(true),
                 style: { background: "transparent", border: "1px solid #f9731440", borderRadius: 6, padding: "4px 10px", color: "#f97316", fontSize: 11 } },
                 order.shopee_deadline ? "แก้ไข" : "กำหนด")
             )
       ),
+      deadlineError && e("div", { role: "alert", style: { color: "#fecaca", background: "#ef444418", border: "1px solid #ef444440", borderRadius: 8, padding: "8px 10px", marginTop: -4, marginBottom: 10, fontSize: 12 } }, deadlineError),
 
       // Status buttons
       e("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
@@ -637,7 +641,7 @@ function AdminDashboard() {
         e(StatCard, { label: "กำลังผลิต",   value: loading ? "—" : stats.in_progress, color: "#3b82f6" }),
         e(StatCard, { label: "เสร็จแล้ว",   value: loading ? "—" : stats.done,        color: "#22c55e" }),
         e(StatCard, { label: "ไม่มี UID",   value: loading ? "—" : stats.no_uid,      color: stats.no_uid > 0 ? "#ef4444" : "#22c55e", sub: stats.no_uid > 0 ? "ต้องผูก LINE" : "ครบแล้ว" }),
-        e(StatCard, { label: "เกิน 2.5u",   value: loading ? "—" : stats.over_days,   color: stats.over_days > 0 ? "#ef4444" : "#22c55e", sub: `${DAILY_UNIT_CAPACITY}u/วัน` })
+        e(StatCard, { label: `เกิน ${DAILY_UNIT_CAPACITY}u`, value: loading ? "—" : stats.over_days, color: stats.over_days > 0 ? "#ef4444" : "#22c55e", sub: `${DAILY_UNIT_CAPACITY}u/วัน` })
       ),
 
       scheduleHealth.length > 0 && e("div", { style: { background: "#ef444414", border: "1px solid #ef444450", borderRadius: 10, padding: "10px 14px", marginBottom: 14, color: "#fecaca", fontSize: 12, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" } },

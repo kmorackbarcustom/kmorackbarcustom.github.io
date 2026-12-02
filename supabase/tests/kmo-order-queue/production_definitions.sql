@@ -60,6 +60,43 @@ end;
 $function$
 ;
 
+CREATE OR REPLACE FUNCTION public.update_shopee_deadline(p_order_id uuid, p_deadline date)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_order public.orders%rowtype;
+begin
+  perform pg_advisory_xact_lock(hashtext('kmo_production_schedule'));
+
+  update public.orders
+    set shopee_deadline = p_deadline,
+        due_date = p_deadline,
+        priority = 'shopee',
+        channel = 'Shopee'
+  where id = p_order_id
+  returning * into v_order;
+
+  if not found then
+    raise exception 'Shopee order not found';
+  end if;
+
+  perform public.rebuild_production_schedule();
+  select * into v_order from public.orders where id = p_order_id;
+
+  return jsonb_build_object(
+    'id', v_order.id,
+    'order_id', v_order.order_id,
+    'start_date', v_order.start_date,
+    'due_date', v_order.due_date,
+    'shopee_deadline', v_order.shopee_deadline
+  );
+end;
+$function$
+;
+
 CREATE OR REPLACE FUNCTION public.get_schedule_health()
  RETURNS jsonb
  LANGUAGE sql

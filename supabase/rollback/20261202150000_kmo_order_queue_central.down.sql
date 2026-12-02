@@ -64,6 +64,43 @@ end;
 $function$
 ;
 
+CREATE OR REPLACE FUNCTION public.update_shopee_deadline(p_order_id uuid, p_deadline date)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_order public.orders%rowtype;
+begin
+  perform pg_advisory_xact_lock(hashtext('kmo_production_schedule'));
+
+  update public.orders
+    set shopee_deadline = p_deadline,
+        due_date = p_deadline,
+        priority = 'shopee',
+        channel = 'Shopee'
+  where id = p_order_id
+  returning * into v_order;
+
+  if not found then
+    raise exception 'Shopee order not found';
+  end if;
+
+  perform public.rebuild_production_schedule();
+  select * into v_order from public.orders where id = p_order_id;
+
+  return jsonb_build_object(
+    'id', v_order.id,
+    'order_id', v_order.order_id,
+    'start_date', v_order.start_date,
+    'due_date', v_order.due_date,
+    'shopee_deadline', v_order.shopee_deadline
+  );
+end;
+$function$
+;
+
 CREATE OR REPLACE FUNCTION public.kmo_day_has_capacity(p_day date, p_units numeric)
  RETURNS boolean
  LANGUAGE sql
@@ -275,9 +312,18 @@ DROP FUNCTION IF EXISTS public.kmo_queue_ready_date(date);
 DROP FUNCTION IF EXISTS public.kmo_queue_workday_add(date,integer);
 DROP FUNCTION IF EXISTS public.kmo_queue_is_workday(date);
 DROP FUNCTION IF EXISTS public.kmo_order_mark_ready_stock(uuid,text);
+DROP FUNCTION IF EXISTS public.kmo_shopee_set_deadline(uuid,date,text);
 DROP TABLE IF EXISTS public.kmo_order_audit;
 DROP TABLE IF EXISTS public.kmo_queue_pickups;
 DROP TABLE IF EXISTS public.kmo_queue_events;
 DROP TABLE IF EXISTS public.kmo_queue_config;
 ALTER TABLE public.orders DROP COLUMN IF EXISTS ready_stock;
 ALTER TABLE public.orders DROP COLUMN IF EXISTS ready_date;
+
+REVOKE ALL ON FUNCTION public.create_customer_order(jsonb),public.create_shopee_order(jsonb),public.get_schedule_health(),
+  public.rebuild_production_schedule(),public.update_order_status(uuid,text),public.update_shopee_deadline(uuid,date),
+  public.get_upcoming_queue_density(date,integer) FROM public,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.create_customer_order(jsonb),public.create_shopee_order(jsonb),public.get_schedule_health()
+  TO public,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.rebuild_production_schedule(),public.update_order_status(uuid,text),
+  public.update_shopee_deadline(uuid,date),public.get_upcoming_queue_density(date,integer) TO service_role;

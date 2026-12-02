@@ -383,7 +383,7 @@ begin
    'channel',case when is_shopee then 'Shopee' else case when lower(coalesce(p_payload->>'channel',''))='shopee' then 'อื่นๆ' else coalesce(nullif(p_payload->>'channel',''),p_channel) end end,
    'ready_stock',coalesce((p_payload->>'ready_stock')::boolean,false));
  oid:=public.kmo_insert_order_from_payload(payload,is_shopee);
- update public.orders set ready_stock=coalesce((payload->>'ready_stock')::boolean,false) where id=oid;
+ update public.orders set ready_stock=coalesce((payload->>'ready_stock')::boolean,false),note=nullif(btrim(payload->>'note'),'') where id=oid;
  if not is_shopee and nullif(payload->>'requested_due','') is not null then update public.orders set due_date=(payload->>'requested_due')::date where id=oid; end if;
  perform public.kmo_order_replan();
  select * into o from public.orders where id=oid;
@@ -395,6 +395,56 @@ begin
  return jsonb_build_object('id',o.id,'order_id',o.order_id,'work_days',coalesce(to_jsonb(days),'[]'::jsonb),'ready_date',o.ready_date,'due_date',o.due_date,'units',o.unit,'warnings',warns,
    'pickup_options',coalesce((select jsonb_agg(x.pickup_date order by x.pickup_date) from public.kmo_queue_pickup_options(oid,null,10) x),'[]'::jsonb));
 end $$;
+
+create or replace function public.kmo_shopee_set_deadline(p_order uuid,p_date date,p_actor text default null)
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare
+ o public.orders%rowtype; ready date; days date[]; warns jsonb; is_frozen boolean;
+begin
+ perform pg_advisory_xact_lock(hashtext('kmo_production_schedule'));
+ select * into o from public.orders where id=p_order for update;
+ if not found then raise exception 'Order not found'; end if;
+ if lower(coalesce(o.channel,''))<>'shopee' and lower(coalesce(o.priority,''))<>'shopee' then raise exception 'Order is not a Shopee order'; end if;
+ if lower(coalesce(o.status,'')) in ('done','completed','cancelled','canceled') then raise exception 'Order is closed'; end if;
+ if p_date is null then raise exception 'Shopee deadline is required'; end if;
+ if p_date<public.kmo_today() then raise exception 'Shopee deadline cannot be in the past'; end if;
+
+ perform set_config('kmo.actor',coalesce(nullif(btrim(p_actor),''),current_user),true);
+ perform set_config('kmo.source','staff',true);
+ update public.orders set shopee_deadline=p_date,due_date=p_date where id=p_order;
+ perform public.kmo_order_replan();
+ select * into o from public.orders where id=p_order;
+
+ is_frozen:=lower(coalesce(o.status,''))='in_progress' or o.ready_stock or exists(
+   select 1 from public.production_allocations where order_id=p_order and work_date<=public.kmo_today()
+ );
+ if is_frozen then
+   ready:=case when o.ready_stock then public.kmo_today() else (
+     select public.kmo_queue_ready_date(max(work_date)) from public.production_allocations where order_id=p_order
+   ) end;
+ else
+   ready:=o.ready_date;
+ end if;
+ update public.kmo_queue_events set resolved_at=now()
+   where order_id=p_order and kind='shopee_missing_deadline' and resolved_at is null;
+ update public.kmo_queue_events set resolved_at=now()
+   where order_id=p_order and kind='shopee_late' and resolved_at is null and detail->>'deadline' is distinct from p_date::text;
+ if ready is not null and ready>p_date then
+   perform public.kmo_queue_emit(p_order,'shopee_late',jsonb_build_object('deadline',p_date));
+ else
+   update public.kmo_queue_events set resolved_at=now()
+     where order_id=p_order and kind='shopee_late' and resolved_at is null;
+ end if;
+ select array_agg(work_date order by work_date) into days from public.production_allocations where order_id=p_order and work_date>public.kmo_today();
+ select coalesce(jsonb_agg(distinct kind),'[]'::jsonb) into warns from public.kmo_queue_events where order_id=p_order and resolved_at is null;
+ return jsonb_build_object('id',o.id,'order_id',o.order_id,'shopee_deadline',o.shopee_deadline,'due_date',o.due_date,
+   'start_date',o.start_date,'ready_date',ready,'work_days',coalesce(to_jsonb(days),'[]'::jsonb),'warnings',warns);
+end $$;
+
+create or replace function public.update_shopee_deadline(p_order_id uuid,p_deadline date)
+returns jsonb language sql security definer set search_path=public,pg_temp as $$
+ select public.kmo_shopee_set_deadline(p_order_id,p_deadline,null)
+$$;
 
 create or replace function public.create_customer_order(p_payload jsonb)
 returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
@@ -467,4 +517,6 @@ end $$;
 revoke all on function public.kmo_queue_is_workday(date),public.kmo_queue_workday_add(date,integer),public.kmo_queue_ready_date(date),public.kmo_queue_units_from_items(text[]),public.kmo_queue_emit(uuid,text,jsonb),public.kmo_order_audit_trigger(),public.kmo_order_replan(),public.kmo_queue_pickup_options(uuid,date,integer),public.kmo_queue_book_pickup(uuid,date),public.kmo_order_submit(jsonb,text),public.kmo_order_mark_ready_stock(uuid,text) from public,anon,authenticated;
 grant execute on function public.kmo_queue_is_workday(date),public.kmo_queue_workday_add(date,integer),public.kmo_queue_ready_date(date),public.kmo_queue_units_from_items(text[]),public.kmo_queue_emit(uuid,text,jsonb),public.kmo_order_audit_trigger(),public.kmo_order_replan(),public.kmo_queue_pickup_options(uuid,date,integer),public.kmo_queue_book_pickup(uuid,date),public.kmo_order_submit(jsonb,text),public.kmo_order_mark_ready_stock(uuid,text) to service_role;
 grant execute on function public.create_customer_order(jsonb),public.create_shopee_order(jsonb) to anon,authenticated,service_role;
-grant execute on function public.rebuild_production_schedule(),public.update_order_status(uuid,text) to anon,authenticated,service_role;
+revoke all on function public.kmo_shopee_set_deadline(uuid,date,text),public.update_shopee_deadline(uuid,date),public.rebuild_production_schedule(),public.update_order_status(uuid,text),public.get_upcoming_queue_density(date,integer) from public,anon,authenticated;
+grant execute on function public.kmo_shopee_set_deadline(uuid,date,text),public.update_shopee_deadline(uuid,date),public.rebuild_production_schedule(),public.update_order_status(uuid,text),public.get_upcoming_queue_density(date,integer) to service_role;
+grant execute on function public.get_schedule_health() to public,anon,authenticated,service_role;
