@@ -15,3 +15,21 @@ verify_jwt = false
 
 [functions.staff-reply]
 verify_jwt = false
+
+[functions.morning-summary]
+verify_jwt = false
+
+[functions.daily-summary]
+verify_jwt = false
+
+[functions.pickup-reminder]
+verify_jwt = false
+
+[functions.appointment-reminder]
+verify_jwt = false
+
+[functions.customer-followup]
+verify_jwt = false
+
+[functions.followup-check]
+verify_jwt = false

@@ -5,6 +5,11 @@ supabase-hr/supabase/.temp/
 AGY_TASK*.txt
 key.txt
 
+# Local environment files (keep the committed example templates)
+.env*
+!.env.example
+!*.env.example
+
 # Generated LINE webhook bundles
 supabase/functions/line-webhook/bundle.js
 supabase/functions/line-webhook/bundle.min.js

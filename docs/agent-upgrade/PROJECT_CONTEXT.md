@@ -42,7 +42,7 @@
 | ล็อก internal-proxy ต้องขออนุญาตก่อนแก้ (commit 46985a9) | ตาม CEO instruction — ดู memory [[internal-proxy-locked]] |
 | แก้ bookingdashboard รูปโหลดไม่ขึ้น (commit dd2669a) | เพิ่ม `booking-images` เข้า storage allowlist |
 | แก้ lightbox กดดูรูปใหญ่ไม่ได้ (commit 037ce04) | onclick เดิมพังจาก JSON.stringify quote ชนกับ HTML attribute |
-| รวมรหัสร้าน KMO เหลือ `kmo2017` ตัวเดียว | unify internal-proxy verifier + staff-reply STAFF_PASSCODE secret |
+| รวมรหัสร้าน KMO เหลือ (ไม่เก็บค่าในรีโป) ตัวเดียว | unify internal-proxy verifier + staff-reply `STAFF_PASSCODE` secret |
 | แก้ rebuild_production_schedule crash (commit 8106827 + migration ตามหลัง) | order ค้าง in_progress เกิน due_date เคยล้มทั้งระบบ ตอนนี้ skip เฉยๆ ไม่แตะข้อมูล order |
 
 ### ⚠️ ปัญหาที่ยังไม่จบ (ต้อง CEO ทำเอง)

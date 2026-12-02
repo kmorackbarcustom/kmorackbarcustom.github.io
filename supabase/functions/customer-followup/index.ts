@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { shouldRunAtBangkokHour } from "../_shared/schedule.ts";
 
 const TIME_ZONE = "Asia/Bangkok";
 
@@ -50,12 +51,6 @@ function diffDays(fromDate: string, toDate = dateOnlyInBangkok()): number {
   const from = new Date(`${fromDate}T00:00:00+07:00`).getTime();
   const to = new Date(`${toDate}T00:00:00+07:00`).getTime();
   return Math.floor((to - from) / 86_400_000);
-}
-
-function bangkokHour(date = new Date()): number {
-  return Number(new Intl.DateTimeFormat("en-US", {
-    timeZone: TIME_ZONE, hour: "2-digit", hour12: false,
-  }).format(date));
 }
 
 function formatDateThai(dateString: string): string {
@@ -139,9 +134,6 @@ serve(async (req) => {
   console.log(`[${fn}] Starting...`);
 
   try {
-    const url = new URL(req.url);
-    const forced = req.headers.get("x-kmo-force") === "true" || url.searchParams.get("force") === "true";
-
     const supabase = createClient(requiredEnv("SUPABASE_URL"), requiredEnv("SUPABASE_SERVICE_ROLE_KEY"), {
       auth: { persistSession: false, autoRefreshToken: false },
     });
@@ -155,14 +147,9 @@ serve(async (req) => {
       return jsonResponse({ skipped: true, reason: "customer_followup_enabled is not true" });
     }
 
-    // Gate 2: schedule hour (มี force ข้ามได้)
-    if (!forced) {
-      const expectedHour = Number(settings.customer_followup_hour ?? 10);
-      const currentHour = bangkokHour();
-      if (currentHour !== expectedHour) {
-        return jsonResponse({ skipped: true, reason: `outside_schedule_window_${expectedHour}`, current_bangkok_hour: currentHour });
-      }
-    }
+    // Gate 2: schedule window; force requires KMO_FORCE_SECRET.
+    const scheduleGuard = await shouldRunAtBangkokHour(req, Number(settings.customer_followup_hour ?? 10));
+    if (scheduleGuard) return scheduleGuard;
 
     const chatId = settings.telegram_group_chat_id;
     const today = dateOnlyInBangkok();

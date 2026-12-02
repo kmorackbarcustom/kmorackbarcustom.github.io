@@ -67,7 +67,7 @@ serve(async (req) => {
   console.log(`[${functionName}] Starting...`);
 
   try {
-    const scheduleGuard = shouldRunAtBangkokHour(req, 9);
+    const scheduleGuard = await shouldRunAtBangkokHour(req, 9);
     if (scheduleGuard) return scheduleGuard;
 
     const supabase = createServiceClient();
