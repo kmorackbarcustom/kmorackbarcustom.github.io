@@ -404,7 +404,8 @@ try {
     {name:'CustomerOrder brace weight',file:'CustomerOrder.html',probe:s=>s.includes('{id:"bar",label:"บาร์เสริม / ค้ำท้าย",emoji:"🔧",unit:0.25'),mutate:s=>s.replace('{id:"bar",label:"บาร์เสริม / ค้ำท้าย",emoji:"🔧",unit:0.25','{id:"bar",label:"บาร์เสริม / ค้ำท้าย",emoji:"🔧",unit:0.5')},
     {name:'CustomerOrder other weight',file:'CustomerOrder.html',probe:s=>s.includes('{id:"other",label:"อื่นๆ",emoji:"✏️",unit:0.5'),mutate:s=>s.replace('{id:"other",label:"อื่นๆ",emoji:"✏️",unit:0.5','{id:"other",label:"อื่นๆ",emoji:"✏️",unit:1')},
     {name:'CustomerOrder stores and summarizes note outside items',file:'CustomerOrder.html',probe:s=>s.includes('note:S.prefillNoteText&&!S.selected.other?S.prefillNoteText:null')&&s.includes("t('additionalNote')")&&!/function selLabels\(\)\{[^}]*prefillNoteText/.test(s),mutate:s=>s.replace('note:S.prefillNoteText&&!S.selected.other?S.prefillNoteText:null','')},
-    {name:'CustomerOrder review conditionally shows escaped submitted note',file:'CustomerOrder.html',probe:s=>s.includes("function renderStep5(){const note=S.prefillNoteText&&!S.selected.other?S.prefillNoteText:null;")&&s.includes("...(note?[[t('additionalNote'),note]]:[])")&&s.includes("${e(value||'—')}") ,mutate:s=>s.replace("...(note?[[t('additionalNote'),note]]:[])","")},
+    {name:'CustomerOrder review conditionally shows escaped submitted note',file:'CustomerOrder.html',probe:s=>(s.match(/\bfunction\s+renderStep5\s*\(/g)||[]).length===1&&s.includes("function renderStep5(){const errorText=S.errorKey?t(S.errorKey):S.error;const note=S.prefillNoteText&&!S.selected.other?S.prefillNoteText:null;")&&s.includes("...(note?[[t('additionalNote'),note]]:[])")&&s.includes('${e(v)}') ,mutate:s=>s.replace("...(note?[[t('additionalNote'),note]]:[])","")},
+    {name:'CustomerOrder review retains slip reminder and error translation',file:'CustomerOrder.html',probe:s=>{const body=s.match(/function renderStep5\(\)\{[\s\S]*?(?=\nfunction\s|$)/)?.[0]||'';return (s.match(/\bfunction\s+renderStep5\s*\(/g)||[]).length===1&&body.includes("t('slipReminder')")&&body.includes('S.errorKey?t(S.errorKey):S.error');},mutate:s=>s.replace("t('slipReminder')",'')},
     {name:'CustomerOrder estimated date labels in both languages',file:'CustomerOrder.html',probe:s=>s.includes('วันเสร็จโดยประมาณ อาจเลื่อนได้')&&s.includes('Estimated date — may change'),mutate:s=>s.replace('Estimated date — may change','Estimated completion')},
     {name:'ShopeeOrder rack weights',file:'ShopeeOrder.html',probe:s=>s.includes('{id:"side_rack",  label:"แร็คข้าง", emoji:"📦", unit:0.5}')&&s.includes('{id:"rear_rack",  label:"แร็คท้าย", emoji:"🎒", unit:0.5}'),mutate:s=>s.replace('{id:"side_rack",  label:"แร็คข้าง", emoji:"📦", unit:0.5}','{id:"side_rack",  label:"แร็คข้าง", emoji:"📦", unit:1}')},
     {name:'ShopeeOrder brace and other weights',file:'ShopeeOrder.html',probe:s=>s.includes('{id:"bar",        label:"บาร์เสริม / ค้ำท้าย", emoji:"🔧", unit:0.25}')&&s.includes('{id:"other",      label:"อื่นๆ / ระบุเพิ่มเติม", emoji:"✏️", unit:0.5}'),mutate:s=>s.replace('{id:"bar",        label:"บาร์เสริม / ค้ำท้าย", emoji:"🔧", unit:0.25}','{id:"bar",        label:"บาร์เสริม / ค้ำท้าย", emoji:"🔧", unit:0.5}')},
@@ -418,6 +419,11 @@ try {
     {name:'AdminOrderDashboard ready-stock button calls the approved RPC contract',file:'AdminOrderDashboard.html',probe:s=>s.includes('rpc("kmo_order_mark_ready_stock", { p_order: order.id, p_actor: "admin-dashboard" })')&&s.includes('if (!confirm(')&&s.includes('!isClosed && !order.ready_stock')&&s.includes('readyStockError && e("div", { role: "alert"'),mutate:s=>s.replace('rpc("kmo_order_mark_ready_stock"','rpc("update_order_status"')},
     {name:'schedule_rpc has transactional migration guard',file:'supabase/schedule_rpc.sql',probe:s=>s.startsWith('begin;\ndo $$')&&s.includes("to_regprocedure('public.kmo_order_replan()') is not null")&&s.trimEnd().endsWith('commit;'),mutate:s=>s.replace("to_regprocedure('public.kmo_order_replan()') is not null","false")},
   ];
+  for(const file of ['CustomerOrder.html','ShopeeOrder.html','AdminOrderDashboard.html']){
+    const probe=s=>{const names=[...s.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g)].map(match=>match[1]);return new Set(names).size===names.length;};
+    const mutate=s=>{const name=s.match(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/)?.[1];return name?s+`\nfunction ${name}(){}`:s;};
+    uiCases.push({name:`${file} has no duplicate function declarations`,file,probe,mutate});
+  }
   for(const c of uiCases){
     const source=readFileSync(resolve(root,c.file),'utf8').replaceAll('\r\n','\n');
     record(`source invariant: ${c.name}`,c.probe(source));
@@ -470,7 +476,8 @@ const passed=results.filter(x=>x.passed).length;
 const report={total:results.length,passed,failed:results.length-passed,results};
 writeFileSync(join(here,'result.json'),JSON.stringify(report,null,2)+'\n');
 const prior=readFileSync(join(here,'RESULT.md'),'utf8');
-writeFileSync(join(here,'RESULT.md'),prior+`\n## Automated cases\n\n${passed}/${results.length} passed, ${results.length-passed} failed.\n\n| Case | Result | Detail |\n|---|---|---|\n${results.map(r=>`| ${r.name} | ${r.passed?'PASS':'FAIL'} | ${r.detail.replaceAll('|','\\|').replaceAll('\n',' ')} |`).join('\n')}\n`);
+const reportBase=prior.split('\n## Automated cases\n')[0].trimEnd();
+writeFileSync(join(here,'RESULT.md'),reportBase+`\n\n## Automated cases\n\n${passed}/${results.length} passed, ${results.length-passed} failed.\n\n| Case | Result | Detail |\n|---|---|---|\n${results.map(r=>`| ${r.name} | ${r.passed?'PASS':'FAIL'} | ${r.detail.replaceAll('|','\\|').replaceAll('\n',' ')} |`).join('\n')}\n`);
 console.log(`${passed}/${results.length} passed`);
 for(const r of results) if(!r.passed) console.log(`FAIL ${r.name}: ${r.detail}`);
 if(report.failed) process.exitCode=1;

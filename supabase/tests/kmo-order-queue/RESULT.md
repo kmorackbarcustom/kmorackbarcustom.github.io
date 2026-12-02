@@ -13,7 +13,7 @@ Replan output: {"ok": true, "changed_count": 4}
 
 ## Automated cases
 
-197/197 passed, 0 failed.
+209/209 passed, 0 failed.
 
 | Case | Result | Detail |
 |---|---|---|
@@ -79,7 +79,7 @@ Replan output: {"ok": true, "changed_count": 4}
 | Shopee wrapper returns legacy keys, ignores ready flag, and sets literal channel and priority | PASS |  |
 | replan is idempotent | PASS |  |
 | audit ignores updates with no field change | PASS |  |
-| definer audit trigger writes for orders updater without audit grant | PASS | [{"id":"a38ccb8a-52be-45ba-83f6-30e4f6b7c411","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"status","old_value":null,"new_value":"pending","changed_at":"2026-12-03T00:05:31.910959+07:00","actor":"postgres","source":"form"}, {"id":"087b04a7-d4cd-4f21-9145-1bfc89c93656","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"start_date","old_value":null,"new_value":"2026-12-09","changed_at":"2026-12-03T00:05:31.910959+07:00","actor":"postgres","source":"replan"}, {"id":"112915ba-b99b-4a3d-bab1-d7a0e6ac1db0","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"due_date","old_value":null,"new_value":"2026-12-12","changed_at":"2026-12-03T00:05:31.910959+07:00","actor":"postgres","source":"replan"}, {"id":"4418091c-6fcc-4ce5-869c-1ac829e8af10","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"ready_date","old_value":null,"new_value":"2026-12-12","changed_at":"2026-12-03T00:05:31.910959+07:00","actor":"postgres","source":"replan"}, {"id":"fd92a0f8-581e-4c16-83c7-44d7a89317a6","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"unit","old_value":null,"new_value":"1.0","changed_at":"2026-12-03T00:05:31.910959+07:00","actor":"postgres","source":"replan"}, {"id":"34dc8d58-265b-4a31-8b8b-6619c50c6b2c","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"start_date","old_value":"2026-12-09","new_value":"2026-12-10","changed_at":"2026-12-03T00:05:32.195759+07:00","actor":"postgres","source":"replan"}, {"id":"f5fc44e5-4e1a-497f-af01-e727179f953a","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"due_date","old_value":"2026-12-12","new_value":"2026-12-13","changed_at":"2026-12-03T00:05:32.195759+07:00","actor":"postgres","source":"replan"}, {"id":"030eee77-2d42-4d3d-a49b-c3c2c3a165b7","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"ready_date","old_value":"2026-12-12","new_value":"2026-12-13","changed_at":"2026-12-03T00:05:32.195759+07:00","actor":"postgres","source":"replan"}, {"id":"49f5153f-bf74-4977-bf07-8be907e4cb86","order_id":"cb767e21-10c0-4c30-9028-22f0e35162b3","field":"status","old_value":"pending","new_value":"in_progress","changed_at":"2026-12-03T00:05:32.610674+07:00","actor":"postgres (limited_writer)","source":"unknown"}] |
+| definer audit trigger writes for orders updater without audit grant | PASS | [{"id":"55ddcb43-59af-4811-93b1-df49ec6bb297","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"status","old_value":null,"new_value":"pending","changed_at":"2026-12-03T00:12:31.769193+07:00","actor":"postgres","source":"form"}, {"id":"627d072b-9d9d-4799-86a7-6429fa4865fc","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"start_date","old_value":null,"new_value":"2026-12-09","changed_at":"2026-12-03T00:12:31.769193+07:00","actor":"postgres","source":"replan"}, {"id":"12b642ad-098f-43af-b6eb-4f86ab16835e","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"due_date","old_value":null,"new_value":"2026-12-12","changed_at":"2026-12-03T00:12:31.769193+07:00","actor":"postgres","source":"replan"}, {"id":"ba1b0da8-5a30-4e27-81a3-d5dca48c4536","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"ready_date","old_value":null,"new_value":"2026-12-12","changed_at":"2026-12-03T00:12:31.769193+07:00","actor":"postgres","source":"replan"}, {"id":"a100351b-a636-4cba-ac92-1e15a922f7d1","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"unit","old_value":null,"new_value":"1.0","changed_at":"2026-12-03T00:12:31.769193+07:00","actor":"postgres","source":"replan"}, {"id":"bd3075f9-3faf-4dae-b9c3-ffe06d93dcaf","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"start_date","old_value":"2026-12-09","new_value":"2026-12-10","changed_at":"2026-12-03T00:12:32.012761+07:00","actor":"postgres","source":"replan"}, {"id":"23116438-1e76-42aa-aee5-2757d4d3fc51","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"due_date","old_value":"2026-12-12","new_value":"2026-12-13","changed_at":"2026-12-03T00:12:32.012761+07:00","actor":"postgres","source":"replan"}, {"id":"a9e407e2-047a-43a5-bdf4-245401bfc52a","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"ready_date","old_value":"2026-12-12","new_value":"2026-12-13","changed_at":"2026-12-03T00:12:32.012761+07:00","actor":"postgres","source":"replan"}, {"id":"cf9df97d-41d0-462b-be50-e7b2a66b9b09","order_id":"b4be3237-38c3-4549-b166-2ae2b698f26e","field":"status","old_value":"pending","new_value":"in_progress","changed_at":"2026-12-03T00:12:32.39007+07:00","actor":"postgres (limited_writer)","source":"unknown"}] |
 | events and audit RLS grants are restricted | PASS |  |
 | internal RPC grants are service-role only and public intake remains available | PASS |  |
 | anon cannot invoke replan | PASS |  |
@@ -125,6 +125,8 @@ Replan output: {"ok": true, "changed_count": 4}
 | mutation: CustomerOrder stores and summarizes note outside items | PASS | mutated source violates mapped invariant |
 | source invariant: CustomerOrder review conditionally shows escaped submitted note | PASS |  |
 | mutation: CustomerOrder review conditionally shows escaped submitted note | PASS | mutated source violates mapped invariant |
+| source invariant: CustomerOrder review retains slip reminder and error translation | PASS |  |
+| mutation: CustomerOrder review retains slip reminder and error translation | PASS | mutated source violates mapped invariant |
 | source invariant: CustomerOrder estimated date labels in both languages | PASS |  |
 | mutation: CustomerOrder estimated date labels in both languages | PASS | mutated source violates mapped invariant |
 | source invariant: ShopeeOrder rack weights | PASS |  |
@@ -149,6 +151,12 @@ Replan output: {"ok": true, "changed_count": 4}
 | mutation: AdminOrderDashboard ready-stock button calls the approved RPC contract | PASS | mutated source violates mapped invariant |
 | source invariant: schedule_rpc has transactional migration guard | PASS |  |
 | mutation: schedule_rpc has transactional migration guard | PASS | mutated source violates mapped invariant |
+| source invariant: CustomerOrder.html has no duplicate function declarations | PASS |  |
+| mutation: CustomerOrder.html has no duplicate function declarations | PASS | mutated source violates mapped invariant |
+| source invariant: ShopeeOrder.html has no duplicate function declarations | PASS |  |
+| mutation: ShopeeOrder.html has no duplicate function declarations | PASS | mutated source violates mapped invariant |
+| source invariant: AdminOrderDashboard.html has no duplicate function declarations | PASS |  |
+| mutation: AdminOrderDashboard.html has no duplicate function declarations | PASS | mutated source violates mapped invariant |
 | mutation: capacity 1.0 to 1.5 | PASS | test output=GRANT; f; ROLLBACK |
 | mutation: remove Tuesday closure | PASS | test output=GRANT; f; ROLLBACK |
 | mutation: ignore holidays | PASS | test output=INSERT 0 1; f; ROLLBACK |
@@ -190,6 +198,7 @@ Replan output: {"ok": true, "changed_count": 4}
 | mutation: CustomerOrder.html: CustomerOrder other weight | PASS | mutated source violates mapped invariant |
 | mutation: CustomerOrder.html: CustomerOrder stores and summarizes note outside items | PASS | mutated source violates mapped invariant |
 | mutation: CustomerOrder.html: CustomerOrder review conditionally shows escaped submitted note | PASS | mutated source violates mapped invariant |
+| mutation: CustomerOrder.html: CustomerOrder review retains slip reminder and error translation | PASS | mutated source violates mapped invariant |
 | mutation: CustomerOrder.html: CustomerOrder estimated date labels in both languages | PASS | mutated source violates mapped invariant |
 | mutation: ShopeeOrder.html: ShopeeOrder rack weights | PASS | mutated source violates mapped invariant |
 | mutation: ShopeeOrder.html: ShopeeOrder brace and other weights | PASS | mutated source violates mapped invariant |
@@ -202,6 +211,9 @@ Replan output: {"ok": true, "changed_count": 4}
 | mutation: AdminOrderDashboard.html: AdminOrderDashboard displays deadline RPC errors | PASS | mutated source violates mapped invariant |
 | mutation: AdminOrderDashboard.html: AdminOrderDashboard ready-stock button calls the approved RPC contract | PASS | mutated source violates mapped invariant |
 | mutation: supabase/schedule_rpc.sql: schedule_rpc has transactional migration guard | PASS | mutated source violates mapped invariant |
+| mutation: CustomerOrder.html: CustomerOrder.html has no duplicate function declarations | PASS | mutated source violates mapped invariant |
+| mutation: ShopeeOrder.html: ShopeeOrder.html has no duplicate function declarations | PASS | mutated source violates mapped invariant |
+| mutation: AdminOrderDashboard.html: AdminOrderDashboard.html has no duplicate function declarations | PASS | mutated source violates mapped invariant |
 | rollback removes queue schema and additive columns | PASS |  |
 | rollback restores create_customer_order | PASS | definition body matches SQL fixture |
 | rollback restores create_shopee_order | PASS | definition body matches SQL fixture |

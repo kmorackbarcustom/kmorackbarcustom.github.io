@@ -1,6 +1,6 @@
 # Mutation checks
 
-53/53 mutants made their mapped invariant fail.
+57/57 mutants made their mapped invariant fail.
 
 | Mutation | Result | Test evidence |
 |---|---|---|
@@ -45,6 +45,7 @@
 | CustomerOrder.html: CustomerOrder other weight | RED | mutated source violates mapped invariant |
 | CustomerOrder.html: CustomerOrder stores and summarizes note outside items | RED | mutated source violates mapped invariant |
 | CustomerOrder.html: CustomerOrder review conditionally shows escaped submitted note | RED | mutated source violates mapped invariant |
+| CustomerOrder.html: CustomerOrder review retains slip reminder and error translation | RED | mutated source violates mapped invariant |
 | CustomerOrder.html: CustomerOrder estimated date labels in both languages | RED | mutated source violates mapped invariant |
 | ShopeeOrder.html: ShopeeOrder rack weights | RED | mutated source violates mapped invariant |
 | ShopeeOrder.html: ShopeeOrder brace and other weights | RED | mutated source violates mapped invariant |
@@ -57,3 +58,6 @@
 | AdminOrderDashboard.html: AdminOrderDashboard displays deadline RPC errors | RED | mutated source violates mapped invariant |
 | AdminOrderDashboard.html: AdminOrderDashboard ready-stock button calls the approved RPC contract | RED | mutated source violates mapped invariant |
 | supabase/schedule_rpc.sql: schedule_rpc has transactional migration guard | RED | mutated source violates mapped invariant |
+| CustomerOrder.html: CustomerOrder.html has no duplicate function declarations | RED | mutated source violates mapped invariant |
+| ShopeeOrder.html: ShopeeOrder.html has no duplicate function declarations | RED | mutated source violates mapped invariant |
+| AdminOrderDashboard.html: AdminOrderDashboard.html has no duplicate function declarations | RED | mutated source violates mapped invariant |
