@@ -1,0 +1,1052 @@
+{
+  "total": 209,
+  "passed": 209,
+  "failed": 0,
+  "results": [
+    {
+      "name": "fixture starts with the documented live ACL matrix",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "migration applies twice",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "migration leaves the documented live ACL matrix",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "schedule_rpc.sql aborts atomically when T3 is present",
+      "passed": true,
+      "detail": "public function definitions and ACLs unchanged after guard failure"
+    },
+    {
+      "name": "deadline RPC is service-role only",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC takes schedule lock before reading or mutating orders",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC raises when order is missing",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC raises for non-Shopee order",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC raises for closed order",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC raises for null date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC raises for past date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC accepts today and returns required fields",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC records staff actor and source",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC returns string warning array",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "deadline RPC accepts holiday target date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "legacy deadline RPC is a wrapper with identical response fields",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "legacy wrapper returns JSON object",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "frozen Shopee stays allocated and calculates late readiness from all allocation dates",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "frozen Shopee on-time date resolves late warning and does not move allocation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "frozen Shopee with only a past allocation reports late from its historical readiness",
+      "passed": true,
+      "detail": "{\"id\":\"00000000-0000-0000-0000-000000000938\",\"due_date\":\"2026-12-07\",\"order_id\":\"T-938\",\"warnings\":[\"shopee_late\"],\"work_days\":[],\"ready_date\":\"2026-12-11\",\"start_date\":null,\"shopee_deadline\":\"2026-12-07\"}"
+    },
+    {
+      "name": "ready-stock Shopee readiness is today and work days exclude today",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "order note is trimmed and does not add product units",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "blank note is stored as null without changing units",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "POSIX-style separators and CRLF source are portable",
+      "passed": true,
+      "detail": "same migration read through slash path; first application used CRLF input"
+    },
+    {
+      "name": "item weights sum to 2.0",
+      "passed": true,
+      "detail": "{\"units\": 2.00, \"unknown_items\": []}"
+    },
+    {
+      "name": "most conservative keyword wins (rack + extra bar = 0.5)",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "unknown and empty item labels use 0.5",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Tuesday excluded and holiday excluded",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "holiday skipped by workday add",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Wednesday production has Saturday ready date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "exact-cap mixed job is allocated one day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready date is third workday after final production day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "1.25 units split one plus one quarter across two days",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "all future allocations stay at or under 1.0",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "no Tuesday or holiday allocation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "production skips configured holiday",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "new customer order does not emit a due-shift warning",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer orders are FIFO",
+      "passed": true,
+      "detail": "2026-12-09 then 2026-12-10"
+    },
+    {
+      "name": "Shopee receives capacity before customer",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer outside Shopee collision keeps its position",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer due date tracks ready date and due shift event exists",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "due-shift event remains active and unique across repeated replans",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee placement does not exceed cap",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "missing Shopee deadline never uses due_date and warns",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee without deadline leaves due date null",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Tuesday Shopee deadline uses latest on-time production day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "holiday Shopee deadline uses latest on-time production day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee deadline missed at best placement emits late warning",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee lead time follows queue configuration",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer position is retained across a closed Tuesday gap",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "1.25-unit customer block moves beyond its old last day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "partial Shopee collision moves the whole customer block and retains unrelated block",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer does not retain a holiday allocation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "same order with allocation today is frozen",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "all four completed/canceled statuses release future allocation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "in progress allocation stays fixed and missing allocation stays unplaced",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer wrapper returns legacy JSON keys",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer wrapper created queued normal order; actor spoof rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "customer wrapper creates allocation through central path",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Shopee wrapper returns legacy keys, ignores ready flag, and sets literal channel and priority",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "replan is idempotent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "audit ignores updates with no field change",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "definer audit trigger writes for orders updater without audit grant",
+      "passed": true,
+      "detail": "[{\"id\":\"55ddcb43-59af-4811-93b1-df49ec6bb297\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"status\",\"old_value\":null,\"new_value\":\"pending\",\"changed_at\":\"2026-12-03T00:12:31.769193+07:00\",\"actor\":\"postgres\",\"source\":\"form\"}, {\"id\":\"627d072b-9d9d-4799-86a7-6429fa4865fc\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"start_date\",\"old_value\":null,\"new_value\":\"2026-12-09\",\"changed_at\":\"2026-12-03T00:12:31.769193+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"12b642ad-098f-43af-b6eb-4f86ab16835e\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"due_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-03T00:12:31.769193+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"ba1b0da8-5a30-4e27-81a3-d5dca48c4536\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"ready_date\",\"old_value\":null,\"new_value\":\"2026-12-12\",\"changed_at\":\"2026-12-03T00:12:31.769193+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"a100351b-a636-4cba-ac92-1e15a922f7d1\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"unit\",\"old_value\":null,\"new_value\":\"1.0\",\"changed_at\":\"2026-12-03T00:12:31.769193+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"bd3075f9-3faf-4dae-b9c3-ffe06d93dcaf\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"start_date\",\"old_value\":\"2026-12-09\",\"new_value\":\"2026-12-10\",\"changed_at\":\"2026-12-03T00:12:32.012761+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"23116438-1e76-42aa-aee5-2757d4d3fc51\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"due_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-03T00:12:32.012761+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"a9e407e2-047a-43a5-bdf4-245401bfc52a\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"ready_date\",\"old_value\":\"2026-12-12\",\"new_value\":\"2026-12-13\",\"changed_at\":\"2026-12-03T00:12:32.012761+07:00\",\"actor\":\"postgres\",\"source\":\"replan\"}, {\"id\":\"cf9df97d-41d0-462b-be50-e7b2a66b9b09\",\"order_id\":\"b4be3237-38c3-4549-b166-2ae2b698f26e\",\"field\":\"status\",\"old_value\":\"pending\",\"new_value\":\"in_progress\",\"changed_at\":\"2026-12-03T00:12:32.39007+07:00\",\"actor\":\"postgres (limited_writer)\",\"source\":\"unknown\"}]"
+    },
+    {
+      "name": "events and audit RLS grants are restricted",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "internal RPC grants are service-role only and public intake remains available",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "anon cannot invoke replan",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "anon cannot write allocation or queue internals",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "authenticated cannot invoke replan",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "authenticated cannot write allocation or queue internals",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "pickup options start on or after ready date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "pickup before ready is rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "third pickup customer per day rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Tuesday and holiday are omitted from pickup choices",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "holiday is omitted from pickup choices",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready stock has no allocation and ready today",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mark-ready releases future load and does not advance other customer",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mark-ready is idempotent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "anon cannot mark ready stock",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "in-progress future-only allocation cannot be marked ready",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "order with allocation today cannot be marked ready",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready-stock pickup remains available when mechanic load is full",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready-stock pickup can book fully-loaded workday",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "normal pickup is unavailable on a fully loaded production day",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "ready-stock reservation does not create a capacity conflict",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "frozen pickup conflict uses effective ready date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "replan does not duplicate active pickup conflicts",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "closed order cannot book pickup",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "queue move past reserved pickup day creates conflict without deleting appointment",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "unknown items warn and use 0.5 units; early request creates event",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "due-before-ready warning persists while request is still early",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "closing an order resolves its due warnings",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "due-before-ready resolves when requested date reaches readiness",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "service submit accepts ready stock and returns same-day readiness",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "non-pickup order gets no options",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "audit trigger records changed delivery type",
+      "passed": true,
+      "detail": "1"
+    },
+    {
+      "name": "synthetic production-like dry run completed",
+      "passed": true,
+      "detail": "[{\"shopee_order_id\":\"MOCK-SHP-1\",\"work_days\":[\"2026-12-04\"],\"ready_date\":\"2026-12-07\",\"warnings\":[\"shopee_late\"]},{\"shopee_order_id\":\"MOCK-SHP-2\",\"work_days\":[\"2026-12-05\"],\"ready_date\":\"2026-12-09\",\"warnings\":[\"shopee_late\"]},{\"shopee_order_id\":\"MOCK-SHP-3\",\"work_days\":[\"2026-12-06\"],\"ready_date\":\"2026-12-10\",\"warnings\":[\"shopee_missing_deadline\"]},{\"shopee_order_id\":\"MOCK-SHP-4\",\"work_days\":[\"2026-12-07\"],\"ready_date\":\"2026-12-11\",\"warnings\":[\"shopee_missing_deadline\"]}]"
+    },
+    {
+      "name": "source invariant: CustomerOrder side rack weight",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder side rack weight",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: CustomerOrder rear rack weight",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder rear rack weight",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: CustomerOrder brace weight",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder brace weight",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: CustomerOrder other weight",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder other weight",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: CustomerOrder stores and summarizes note outside items",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder stores and summarizes note outside items",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: CustomerOrder review conditionally shows escaped submitted note",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder review conditionally shows escaped submitted note",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: CustomerOrder review retains slip reminder and error translation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder review retains slip reminder and error translation",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: CustomerOrder estimated date labels in both languages",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder estimated date labels in both languages",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: ShopeeOrder rack weights",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: ShopeeOrder rack weights",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: ShopeeOrder brace and other weights",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: ShopeeOrder brace and other weights",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: ShopeeOrder note is stored and displayed separately",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: ShopeeOrder note is stored and displayed separately",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: AdminOrderDashboard capacity is one unit",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard capacity is one unit",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: AdminOrderDashboard missing Shopee deadline has no due-date fallback",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard missing Shopee deadline has no due-date fallback",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: AdminOrderDashboard shows missing deadline explicitly",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard shows missing deadline explicitly",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: AdminOrderDashboard conditionally shows ready date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard conditionally shows ready date",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: AdminOrderDashboard owner details conditionally render unmasked note",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard owner details conditionally render unmasked note",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: AdminOrderDashboard displays deadline RPC errors",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard displays deadline RPC errors",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: AdminOrderDashboard ready-stock button calls the approved RPC contract",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard ready-stock button calls the approved RPC contract",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: schedule_rpc has transactional migration guard",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: schedule_rpc has transactional migration guard",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: CustomerOrder.html has no duplicate function declarations",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: CustomerOrder.html has no duplicate function declarations",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: ShopeeOrder.html has no duplicate function declarations",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: ShopeeOrder.html has no duplicate function declarations",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "source invariant: AdminOrderDashboard.html has no duplicate function declarations",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html has no duplicate function declarations",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: capacity 1.0 to 1.5",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: remove Tuesday closure",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: ignore holidays",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: ready date uses two workdays",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: Shopee deadline workday is not the latest feasible day",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: Shopee does not warn when best placement is late",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: Shopee does not use configured lead time",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: Shopee missing deadline writes due date",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: new order emits false due-shift event",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 1}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: due-shift event is cleared on repeated replan",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: due-before-ready remains active while condition holds",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: pickup cap two to three",
+      "passed": true,
+      "detail": "test output=INSERT 0 2; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: pickup options allow normal order on full day",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: normal pickup booking blocked at full production load",
+      "passed": true,
+      "detail": "test output=DO; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: ready-stock pickup gets false capacity conflict",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: frozen pickup uses stored null readiness",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: partial Shopee collision checks capacity per original day",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 3}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: customer block can restart inside old span",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 2}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: closed pickup order booking accepted",
+      "passed": true,
+      "detail": "test output=DO; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: disable freeze",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 7}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: rack weight one",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: grant replan to anon",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: idempotence changes allocation",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: anon wrapper accepts ready-stock bypass",
+      "passed": true,
+      "detail": "test output=RESET; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: ready stock consumes mechanic capacity",
+      "passed": true,
+      "detail": "test output={\"ok\": true, \"changed_count\": 0}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: deadline RPC accepts non-Shopee orders",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: deadline RPC accepts closed orders",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: deadline RPC accepts null date",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: deadline RPC accepts a past date",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: deadline RPC does not set due_date to the requested date",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: frozen readiness includes past allocations",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: frozen deadline update writes ready_date to orders",
+      "passed": true,
+      "detail": "test output={\"id\": \"00000000-0000-0000-0000-000000000937\", \"due_date\": \"2026-12-15\", \"order_id\": \"M937\", \"warnings\": [], \"work_days\": [], \"ready_date\": \"2026-12-07\", \"start_date\": null, \"shopee_deadline\": \"2026-12-15\"}; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: deadline wrapper returns only the legacy payload",
+      "passed": true,
+      "detail": "test output=INSERT 0 1; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: order submit does not store trimmed note",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: Shopee deadline wrapper grants public access",
+      "passed": true,
+      "detail": "test output=GRANT; f; ROLLBACK"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder side rack weight",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder rear rack weight",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder brace weight",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder other weight",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder stores and summarizes note outside items",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder review conditionally shows escaped submitted note",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder review retains slip reminder and error translation",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder estimated date labels in both languages",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: ShopeeOrder.html: ShopeeOrder rack weights",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: ShopeeOrder.html: ShopeeOrder brace and other weights",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: ShopeeOrder.html: ShopeeOrder note is stored and displayed separately",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard capacity is one unit",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard missing Shopee deadline has no due-date fallback",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard shows missing deadline explicitly",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard conditionally shows ready date",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard owner details conditionally render unmasked note",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard displays deadline RPC errors",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard ready-stock button calls the approved RPC contract",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: supabase/schedule_rpc.sql: schedule_rpc has transactional migration guard",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: CustomerOrder.html: CustomerOrder.html has no duplicate function declarations",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: ShopeeOrder.html: ShopeeOrder.html has no duplicate function declarations",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "mutation: AdminOrderDashboard.html: AdminOrderDashboard.html has no duplicate function declarations",
+      "passed": true,
+      "detail": "mutated source violates mapped invariant"
+    },
+    {
+      "name": "rollback removes queue schema and additive columns",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "rollback restores create_customer_order",
+      "passed": true,
+      "detail": "definition body matches SQL fixture"
+    },
+    {
+      "name": "rollback restores create_shopee_order",
+      "passed": true,
+      "detail": "definition body matches SQL fixture"
+    },
+    {
+      "name": "rollback restores kmo_day_has_capacity",
+      "passed": true,
+      "detail": "definition body matches SQL fixture"
+    },
+    {
+      "name": "rollback restores get_schedule_health",
+      "passed": true,
+      "detail": "definition body matches SQL fixture"
+    },
+    {
+      "name": "rollback restores get_upcoming_queue_density",
+      "passed": true,
+      "detail": "definition body matches SQL fixture"
+    },
+    {
+      "name": "rollback restores rebuild_production_schedule",
+      "passed": true,
+      "detail": "definition body matches SQL fixture"
+    },
+    {
+      "name": "rollback restores update_order_status",
+      "passed": true,
+      "detail": "definition body matches SQL fixture"
+    },
+    {
+      "name": "rollback drops the new Shopee deadline RPC",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "rollback restores the production ACL matrix",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "schedule_rpc.sql runs on a pre-T3 database with bookings stub",
+      "passed": true,
+      "detail": "legacy SQL completed without errors"
+    },
+    {
+      "name": "legacy schedule_rpc.sql keeps guarded RPCs service-role only",
+      "passed": true,
+      "detail": "t"
+    }
+  ]
+}

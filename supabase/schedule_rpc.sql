@@ -1,3 +1,12 @@
+begin;
+do $$
+begin
+  if to_regprocedure('public.kmo_order_replan()') is not null then
+    raise exception 'schedule_rpc.sql is retired; its scheduling functions are replaced by migration 20261202150000_kmo_order_queue_central.sql';
+  end if;
+end;
+$$;
+
 -- KMO production scheduling RPCs
 -- Run this in the Supabase SQL editor for project xfhpwxjywqgqefbncumm.
 --
@@ -660,9 +669,8 @@ revoke execute on function public.kmo_insert_order_from_payload(jsonb, boolean) 
 
 grant execute on function public.create_customer_order(jsonb) to anon, authenticated;
 grant execute on function public.create_shopee_order(jsonb) to anon, authenticated;
-grant execute on function public.update_shopee_deadline(uuid, date) to anon, authenticated;
-grant execute on function public.update_order_status(uuid, text) to anon, authenticated;
-grant execute on function public.rebuild_production_schedule() to anon, authenticated;
+revoke all on function public.update_shopee_deadline(uuid, date), public.update_order_status(uuid, text), public.rebuild_production_schedule() from public, anon, authenticated;
+grant execute on function public.update_shopee_deadline(uuid, date), public.update_order_status(uuid, text), public.rebuild_production_schedule() to service_role;
 grant execute on function public.get_schedule_health() to anon, authenticated;
 
 create or replace function public.notify_telegram_order()
@@ -710,6 +718,7 @@ when (
 )
 execute function public.notify_telegram_order();
 
+
 create trigger on_order_ready_telegram
 after update of order_id, start_date, due_date on public.orders
 for each row
@@ -724,3 +733,4 @@ when (
   )
 )
 execute function public.notify_telegram_order();
+commit;

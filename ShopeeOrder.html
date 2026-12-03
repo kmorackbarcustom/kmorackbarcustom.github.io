@@ -41,10 +41,10 @@ const SUPA_KEY = "sb_publishable_8sBSio03fAXOoBK3inSnSQ_gTXsEVGT";
 const BRANDS = ["Honda","Yamaha","Kawasaki","Suzuki","BMW","KTM","Ducati","Royal Enfield","Triumph","อื่นๆ"];
 const PRODUCTS = [
   {id:"crash_bar", label:"แคชบาร์", emoji:"🛡️", unit:1},
-  {id:"side_rack",  label:"แร็คข้าง", emoji:"📦", unit:1},
-  {id:"rear_rack",  label:"แร็คท้าย", emoji:"🎒", unit:1},
-  {id:"bar",        label:"บาร์เสริม / ค้ำท้าย", emoji:"🔧", unit:0.5},
-  {id:"other",      label:"อื่นๆ / ระบุเพิ่มเติม", emoji:"✏️", unit:1},
+  {id:"side_rack",  label:"แร็คข้าง", emoji:"📦", unit:0.5},
+  {id:"rear_rack",  label:"แร็คท้าย", emoji:"🎒", unit:0.5},
+  {id:"bar",        label:"บาร์เสริม / ค้ำท้าย", emoji:"🔧", unit:0.25},
+  {id:"other",      label:"อื่นๆ / ระบุเพิ่มเติม", emoji:"✏️", unit:0.5},
 ];
 
 let S = {
@@ -69,7 +69,7 @@ function totalUnits() {
 }
 function selLabels() {
   const base = PRODUCTS.filter(p => S.selected[p.id]).map(p => p.label);
-  if (S.itemNote.trim()) base.push(S.itemNote.trim());
+
   return base;
 }
 function canSubmit() {
@@ -157,6 +157,7 @@ function renderSuccess() {
           ["รถ", `${S.brand} ${S.model}`],
           ["สี", S.color],
           ["รายการ", selLabels().join(", ")],
+          ...(S.itemNote.trim() ? [["หมายเหตุ", S.itemNote.trim()]] : []),
           ["กำหนดส่ง", S.deadline],
         ].map(([k,v]) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #1e293b;font-size:13px"><span style="color:#64748b">${k}</span><span style="color:#e2e8f0;font-weight:600;text-align:right;max-width:60%">${esc(v)}</span></div>`).join('')}
       </div>
@@ -201,6 +202,7 @@ function bind() {
           model: S.model.trim(),
           color: S.color.trim(),
           items: selLabels(),
+          note: S.itemNote.trim() || null,
           unit: totalUnits(),
           status: 'pending',
           priority: 'shopee',
