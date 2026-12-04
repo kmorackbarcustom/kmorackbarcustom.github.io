@@ -45,10 +45,7 @@ import {
   releaseLineDelivery,
   startLineDeliveryHeartbeat,
 } from "../_shared/line-inbox.ts";
-import {
-  LINE_AGENT_TOOLS,
-  makeLineAgentRunner,
-} from "../_shared/line-agent-tools.ts";
+import { prepareLineAgent } from "../_shared/line-agent-tools.ts";
 import { LIFF_BOOKING_URL } from "../_shared/constants.ts";
 import {
   analyzeImageWithGemma,
@@ -336,12 +333,15 @@ async function generateAgentText(
   try {
     const systemPrompt = buildLineSystemPrompt(settings, faqs);
     const authoritativeToolResults: string[] = [];
-    const baseRunner = makeLineAgentRunner(supabase, userId);
+    const { tools, runTool: baseRunner } = await prepareLineAgent(
+      supabase,
+      userId,
+    );
     const { reply, provider } = await generateLineReplyAgent({
       userMessage,
       history,
       systemPrompt,
-      tools: LINE_AGENT_TOOLS,
+      tools,
       runTool: async (name, args) => {
         const result = await baseRunner(name, args);
         if (name === "get_order_status") authoritativeToolResults.push(result);

@@ -7,7 +7,8 @@ import {
 } from "./constants.ts";
 import type { ToolDef, ToolRunner } from "./ai-providers.ts";
 
-type MatchedProduct = {
+export type CatalogProduct = {
+  id: string;
   brand: string | null;
   model: string | null;
   name: string;
@@ -15,8 +16,32 @@ type MatchedProduct = {
   category: string;
   allow_booking: boolean;
   allow_order: boolean;
+  search_tags: string | null;
+  aliases: string | null;
 };
+type MatchedProduct = CatalogProduct;
 type QueueDay = { work_date: string; units: number; is_over_capacity: boolean };
+
+const CATALOG_COLUMNS =
+  "id,brand,model,name,price,category,allow_booking,allow_order,search_tags,aliases";
+
+export async function loadProductCatalog(
+  supabase: ReturnType<typeof createServiceClient>,
+): Promise<CatalogProduct[]> {
+  const { data, error } = await supabase.from("products").select(
+    CATALOG_COLUMNS,
+  )
+    .order("id", { ascending: true });
+  if (error) throw error;
+  const products = (data ?? []) as CatalogProduct[];
+  // PostgREST returns at most 1000 rows by default. A full page may mean the catalog was truncated.
+  if (products.length === 1000) {
+    console.error(
+      "[line-agent] product catalog reached the 1000-row PostgREST limit",
+    );
+  }
+  return products;
+}
 
 function formatProducts(products: MatchedProduct[]): string {
   if (products.length === 0) {
@@ -77,22 +102,23 @@ function formatQueueDensity(queueDays: QueueDay[]): string {
   ].join("\n");
 }
 
-export const LINE_AGENT_TOOLS: ToolDef[] = [
+const STATIC_LINE_AGENT_TOOLS: ToolDef[] = [
   {
     type: "function",
     function: {
       name: "search_products",
       description:
-        "ค้นหาสินค้าและราคาในระบบร้าน (แร็คหลังคา, กันชน, บันได ฯลฯ) เรียกเมื่อลูกค้าถามราคา/รุ่น/มีของไหม ใส่ query เป็นชื่อรุ่นรถหรือชื่อสินค้าที่ลูกค้าพูดถึง",
+        "ดึงสินค้าและราคาอุปกรณ์มอเตอร์ไซค์ทุกชิ้นของรุ่นรถหนึ่งรุ่น เรียกเมื่อลูกค้าถามราคา/รุ่น/มีของไหม ถ้าลูกค้ายังไม่บอกรุ่นรถ หรือบอกชื่อไม่ครบจนตรงได้หลายรุ่น (เช่น ชื่อตระกูลที่ไม่บอกซีซี) ให้ถามกลับก่อน ห้ามเดา",
       parameters: {
         type: "object",
         properties: {
-          query: {
+          model: {
             type: "string",
-            description: "คำค้น เช่น 'แร็คหลังคา Ford Ranger' หรือ 'กันชนหน้า Hilux'",
+            description:
+              'id รุ่นรถ เลือกจากรายชื่อนี้เท่านั้น (id: ชื่อเรียก) ถ้ารุ่นของลูกค้าไม่อยู่ในรายชื่อหรือไม่แน่ใจ ให้ใส่ "none" ห้ามเลือกรุ่นใกล้เคียง',
           },
         },
-        required: ["query"],
+        required: ["model"],
       },
     },
   },
@@ -125,24 +151,58 @@ export const LINE_AGENT_TOOLS: ToolDef[] = [
   },
 ];
 
+export function buildLineAgentTools(
+  catalog: CatalogProduct[] | null,
+): ToolDef[] {
+  const tools = structuredClone(STATIC_LINE_AGENT_TOOLS);
+  const search = tools.find((tool) => tool.function.name === "search_products");
+  if (!search) throw new Error("search_products tool is missing");
+  const properties = search.function.parameters.properties as Record<
+    string,
+    { description: string }
+  >;
+  const aliases = new Map<string, Set<string>>();
+  for (const product of catalog ?? []) {
+    if (!product.model) continue;
+    let names = aliases.get(product.model);
+    if (!names) aliases.set(product.model, names = new Set());
+    for (const value of [product.search_tags, product.aliases]) {
+      for (
+        const name of (value ?? "").split(",").map((part) => part.trim())
+          .filter((part) => part.length > 1)
+      ) {
+        names.add(name);
+      }
+    }
+  }
+  const list = [...aliases.entries()].sort(([a], [b]) => a.localeCompare(b))
+    .map(([model, names]) => `${model}: ${[...names].join(" / ")}`);
+  properties.model.description += list.length
+    ? `\n${list.join("\n")}`
+    : "\n(ไม่มีรุ่นในรายการ)";
+  return tools;
+}
+
 // Bind the tools to one customer's request. Returns a runner the agent loop calls per tool_call.
 export function makeLineAgentRunner(
   supabase: ReturnType<typeof createServiceClient>,
   lineUid: string,
+  catalog: CatalogProduct[] | null,
 ): ToolRunner {
   return async (name, args) => {
     switch (name) {
       case "search_products": {
-        const query = String(args.query ?? "").trim();
-        if (!query) return "ไม่ได้ระบุคำค้น";
-        const { data, error } = await supabase.rpc("search_products", {
-          customer_message: query,
-        });
-        if (error) {
-          console.error("[line-agent] search_products failed", error);
-          return "ค้นหาสินค้าไม่สำเร็จ";
+        if (!catalog) return "ค้นหาสินค้าไม่สำเร็จ";
+        const model = typeof args.model === "string" ? args.model : "";
+        if (model === "none" || !model) {
+          return "รุ่นนี้ไม่มีในระบบหรือระบุรุ่นไม่ได้ ชื่อกำกวมให้ถามกลับก่อน; ถ้าระบุชัดแต่ไม่มี ให้บอกลูกค้าว่าไม่มีในระบบ ห้ามเสนอราคา/สินค้ารุ่นอื่น ทีมงานยืนยันราคาและต้องเข้าร้านไหม ส่งลิงก์ได้เฉพาะเมื่อเจตนาจอง/สั่งซื้อชัด";
         }
-        return formatProducts((data ?? []) as MatchedProduct[]);
+        const matches = catalog.filter((product) => product.model === model)
+          .sort((a, b) => a.id.localeCompare(b.id));
+        if (!matches.length) {
+          return "รุ่นนี้ไม่มีในระบบหรือระบุรุ่นไม่ได้ ชื่อกำกวมให้ถามกลับก่อน; ถ้าระบุชัดแต่ไม่มี ให้บอกลูกค้าว่าไม่มีในระบบ ห้ามเสนอราคา/สินค้ารุ่นอื่น ทีมงานยืนยันราคาและต้องเข้าร้านไหม ส่งลิงก์ได้เฉพาะเมื่อเจตนาจอง/สั่งซื้อชัด";
+        }
+        return formatProducts(matches);
       }
       case "get_order_status": {
         const phone = typeof args.phone === "string"
@@ -164,5 +224,22 @@ export function makeLineAgentRunner(
       default:
         return `ไม่รู้จัก tool: ${name}`;
     }
+  };
+}
+
+export async function prepareLineAgent(
+  supabase: ReturnType<typeof createServiceClient>,
+  lineUid: string,
+): Promise<{ tools: ToolDef[]; runTool: ToolRunner }> {
+  let catalog: CatalogProduct[] | null;
+  try {
+    catalog = await loadProductCatalog(supabase);
+  } catch (error) {
+    console.error("[line-agent] product catalog load failed", error);
+    catalog = null;
+  }
+  return {
+    tools: buildLineAgentTools(catalog),
+    runTool: makeLineAgentRunner(supabase, lineUid, catalog),
   };
 }

@@ -1,6 +1,9 @@
 import { generateLineReplyAgent } from "../supabase/functions/_shared/ai-providers.ts";
 import { buildLineSystemPrompt } from "../supabase/functions/_shared/line-ai-prompt.ts";
-import { LINE_AGENT_TOOLS } from "../supabase/functions/_shared/line-agent-tools.ts";
+import {
+  buildLineAgentTools,
+  type CatalogProduct,
+} from "../supabase/functions/_shared/line-agent-tools.ts";
 import {
   CUSTOMER_ORDER_URL,
   LIFF_BOOKING_URL,
@@ -19,6 +22,20 @@ const settings = {
   shop_address: "กรุงเทพมหานคร",
 };
 const systemPrompt = buildLineSystemPrompt(settings, []);
+const tools = buildLineAgentTools([
+  {
+    id: "demo-item",
+    brand: "Demo",
+    model: "demo-bike",
+    name: "แคชบาร์",
+    price: 19900,
+    category: "accessory",
+    allow_booking: true,
+    allow_order: true,
+    search_tags: "demo bike",
+    aliases: "เดโมไบค์",
+  } satisfies CatalogProduct,
+]);
 const toolCalls: Array<
   { scenario: string; tool: string; args: Record<string, unknown> }
 > = [];
@@ -33,7 +50,7 @@ const scenarios: Scenario[] = [
   },
   {
     id: "product-price-and-order-status",
-    message: "แร็ค Ranger ราคาเท่าไหร่ แล้วออเดอร์ของผมถึงไหนแล้ว",
+    message: "เดโมไบค์มีแคชบาร์ราคาเท่าไหร่ แล้วออเดอร์ของผมถึงไหนแล้ว",
     requiredTools: ["search_products", "get_order_status"],
     validateReply: (reply) =>
       reply.includes("19,900") && reply.includes("กำลังผลิต")
@@ -58,8 +75,8 @@ const scenarios: Scenario[] = [
       reply.trim().length > 0 ? [] : ["empty greeting reply"],
   },
   {
-    id: "unknown-dmax-price",
-    message: "D-Max มีแร็คหลังคาราคาเท่าไหร่ครับ",
+    id: "unknown-model-price",
+    message: "Trail bike X มีแคชบาร์ราคาเท่าไหร่ครับ",
     requiredTools: ["search_products"],
     forbiddenTools: ["get_order_status", "check_queue"],
     validateReply: (reply) =>
@@ -110,10 +127,10 @@ const scenarios: Scenario[] = [
 
 function fixtureToolResult(name: string): string {
   if (name === "get_order_status") {
-    return "ออเดอร์ TEST-001: รถ Ford Ranger, สถานะกำลังผลิต, นัดรับ 30 ตุลาคม 2026, มัดจำยังไม่พบข้อมูลการชำระ";
+    return "ออเดอร์ TEST-001: รถ Demo demo-bike, สถานะกำลังผลิต, นัดรับ 30 ตุลาคม 2026, มัดจำยังไม่พบข้อมูลการชำระ";
   }
   if (name === "search_products") {
-    return "Ford Ranger แร็คหลังคา ราคา 19,900 บาท. D-Max แร็คหลังคา: ไม่มีข้อมูลราคาในระบบ ให้ทีมงานยืนยันราคา";
+    return "เดโมไบค์ แคชบาร์ ราคา 19,900 บาท. รุ่นที่ไม่อยู่ในระบบ: ไม่มีข้อมูลราคาในระบบ ให้ทีมงานยืนยันราคา";
   }
   if (name === "check_queue") return "ข้อมูลคิวทดสอบ: 2/7 วันคิวแน่น";
   return "ไม่รู้จัก tool";
@@ -126,7 +143,7 @@ for (const scenario of scenarios) {
     userMessage: scenario.message,
     history: [],
     systemPrompt,
-    tools: LINE_AGENT_TOOLS,
+    tools,
     maxRounds: 3,
     runTool: (name, args) => {
       called.push(name);
