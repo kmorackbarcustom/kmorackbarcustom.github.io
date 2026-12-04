@@ -1,11 +1,12 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { dateOnlyInBangkok, diffDays, isStopStatus } from "../_shared/constants.ts";
+import { dateOnlyInBangkok, isStopStatus } from "../_shared/constants.ts";
 import { createServiceClient, getSettings, jsonResponse } from "../_shared/database.ts";
-import { escapeHtml, formatDateThai, formatItems, mechanicMention } from "../_shared/formatters.ts";
+import { formatDateThai, formatMechanicJobLine } from "../_shared/formatters.ts";
 import { shouldRunAtBangkokHour } from "../_shared/schedule.ts";
 import { sendTelegramMessage } from "../_shared/telegram.ts";
 
 type BookingRow = {
+  id: string;
   job_id: string | null;
   customer_name: string | null;
   phone: string | null;
@@ -19,6 +20,7 @@ type BookingRow = {
 };
 
 type OrderRow = {
+  id: string;
   order_id: string | null;
   customer_name: string | null;
   brand: string | null;
@@ -29,31 +31,11 @@ type OrderRow = {
   assigned_mechanic_username: string | null;
 };
 
-function bookingLine(booking: BookingRow, suffix = ""): string {
-  return [
-    `  • ${escapeHtml(booking.customer_name)}`,
-    `| ${escapeHtml(booking.brand)} ${escapeHtml(booking.model)}`,
-    `| ${escapeHtml(booking.product)}`,
-    suffix,
-  ].filter(Boolean).join(" ");
-}
-
-function orderLine(order: OrderRow, suffix = ""): string {
-  return [
-    `  • ${escapeHtml(order.customer_name)}`,
-    `| ${escapeHtml(order.brand)} ${escapeHtml(order.model)}`,
-    `| ${escapeHtml(formatItems(order.items))}`,
-    suffix,
-  ].filter(Boolean).join(" ");
-}
-
-function section(title: string, lines: string[], total: number): string {
-  const extra = total > lines.length ? [`  • ...อีก ${total - lines.length} งาน`] : [];
-  return [`<b>${title}</b>`, lines.length ? [...lines, ...extra].join("\n") : "  • ไม่มี"].join("\n");
-}
-
-function heading(title: string, username: string): string {
-  return [`<b>${title} ${mechanicMention(username)}</b>`, "--------------------"].join("\n");
+function section(title: string, rows: Array<OrderRow | BookingRow>, kind: "order" | "booking", defaultMechanic: string | null, today: string): string | null {
+  if (!rows.length) return null;
+  const lines = rows.slice(0, 12).map((row) => formatMechanicJobLine(kind, row, defaultMechanic, today));
+  if (rows.length > lines.length) lines.push(`• ...อีก ${rows.length - lines.length} งาน`);
+  return [`<b>${title}: ${rows.length} งาน</b>`, ...lines].join("\n");
 }
 
 serve(async (req) => {
@@ -75,13 +57,13 @@ serve(async (req) => {
 
     const { data: bookingsRaw, error: bookingsError } = await supabase
       .from("bookings")
-      .select("job_id,customer_name,phone,brand,model,product,appointment_date,pickup_date,production_status,assigned_mechanic_username")
+      .select("id,job_id,customer_name,phone,brand,model,product,appointment_date,pickup_date,production_status,assigned_mechanic_username")
       .limit(1000);
     if (bookingsError) throw bookingsError;
 
     const { data: ordersRaw, error: ordersError } = await supabase
       .from("orders")
-      .select("order_id,customer_name,brand,model,items,due_date,status,assigned_mechanic_username")
+      .select("id,order_id,customer_name,brand,model,items,due_date,status,assigned_mechanic_username")
       .limit(1000);
     if (ordersError) throw ordersError;
 
@@ -97,64 +79,32 @@ serve(async (req) => {
     const todayDueOrders = orders.filter((order) =>
       order.due_date === today && !isStopStatus(order.status)
     );
-    const unfinishedOrders = orders.filter((order) => !isStopStatus(order.status));
     const overdueOrders = orders.filter((order) =>
       order.due_date && order.due_date < today && !isStopStatus(order.status)
     );
+    const remainingOrders = orders.filter((order) =>
+      !isStopStatus(order.status) && !overdueOrders.includes(order) && !todayDueOrders.includes(order)
+    ).sort((a, b) => (a.due_date ?? "9999-12-31").localeCompare(b.due_date ?? "9999-12-31"));
 
-    const bookingDefault = settings.booking_mechanic_default || "";
-    const orderDefault = settings.order_mechanic_default || "";
+    const bookingDefault = settings.booking_mechanic_default || null;
+    const orderDefault = settings.order_mechanic_default || null;
 
-    const message = [
-      `📌 <b>สรุปงานเช้า</b> (${formatDateThai(today)})`,
-      "",
-      heading("🔧 งานหน้าร้าน", bookingDefault),
-      "",
-      section(
-        `🔴 งานค้าง: ${overdueBookings.length} งาน`,
-        overdueBookings.slice(0, 12).map((booking) =>
-          bookingLine(booking, `- ค้าง ${diffDays(booking.appointment_date ?? today)} วัน`)
-        ),
-        overdueBookings.length,
-      ),
-      "",
-      section(
-        `📅 ลูกค้านัดวันนี้: ${todayBookings.length} งาน`,
-        todayBookings.slice(0, 12).map((booking) =>
-          bookingLine(booking, `- สถานะ ${escapeHtml(booking.production_status)}`)
-        ),
-        todayBookings.length,
-      ),
-      "",
-      heading("📋 งานออเดอร์", orderDefault),
-      "",
-      section(
-        `📦 ออเดอร์ต้องส่งวันนี้: ${todayDueOrders.length} งาน`,
-        todayDueOrders.slice(0, 12).map((order) =>
-          orderLine(order, `- สถานะ ${escapeHtml(order.status)}`)
-        ),
-        todayDueOrders.length,
-      ),
-      "",
-      section(
-        `🟡 ออเดอร์ยังไม่เสร็จ: ${unfinishedOrders.length} งาน`,
-        unfinishedOrders.slice(0, 12).map((order) =>
-          orderLine(order, `- กำหนดส่ง ${formatDateThai(order.due_date)} / สถานะ ${escapeHtml(order.status)}`)
-        ),
-        unfinishedOrders.length,
-      ),
-      "",
-      section(
-        `⏰ ออเดอร์ค้างส่ง: ${overdueOrders.length} งาน`,
-        overdueOrders.slice(0, 12).map((order) =>
-          orderLine(order, `- เกินกำหนด ${diffDays(order.due_date ?? today)} วัน`)
-        ),
-        overdueOrders.length,
-      ),
-      "",
-      "═══════════════════════════",
-      `รวมต้องตามวันนี้: ${overdueBookings.length + todayBookings.length + todayDueOrders.length + unfinishedOrders.length + overdueOrders.length} งาน`,
-    ].join("\n");
+    const sections = [
+      section("⏰ ออเดอร์ค้างส่ง", overdueOrders, "order", orderDefault, today),
+      section("📦 ออเดอร์ต้องส่งวันนี้", todayDueOrders, "order", orderDefault, today),
+      section("📋 ออเดอร์ที่เหลือ", remainingOrders, "order", orderDefault, today),
+      section("🔴 งานหน้าร้านค้าง", overdueBookings, "booking", bookingDefault, today),
+      section("📅 รถนัดเข้าวันนี้", todayBookings, "booking", bookingDefault, today),
+    ].filter((value): value is string => Boolean(value));
+    const uniqueOrderIds = new Set([...overdueOrders, ...todayDueOrders, ...remainingOrders].map((row) => row.id));
+    const uniqueBookingIds = new Set([...overdueBookings, ...todayBookings].map((row) => row.id));
+    const total = new Set([
+      ...Array.from(uniqueOrderIds, (id) => `order:${id}`),
+      ...Array.from(uniqueBookingIds, (id) => `booking:${id}`),
+    ]).size;
+    const message = sections.length
+      ? [`📌 <b>สรุปงานเช้า</b> (${formatDateThai(today)})`, ...sections, "═══════════════════════════", `รวมงาน: ${total} งาน`].join("\n\n")
+      : "วันนี้ไม่มีงานที่ต้องติดตาม";
 
     const result = await sendTelegramMessage(chatId, message);
     return jsonResponse({
@@ -162,7 +112,7 @@ serve(async (req) => {
       overdue_bookings: overdueBookings.length,
       today_bookings: todayBookings.length,
       today_due_orders: todayDueOrders.length,
-      unfinished_orders: unfinishedOrders.length,
+      unfinished_orders: remainingOrders.length,
       overdue_orders: overdueOrders.length,
     });
   } catch (error) {

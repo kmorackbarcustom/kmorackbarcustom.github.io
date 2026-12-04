@@ -19,7 +19,7 @@ serve(async (req) => {
     const tomorrow = addDays(dateOnlyInBangkok(), 1);
     const { data, error } = await supabase
       .from("bookings")
-      .select("id,job_id,customer_name,phone,brand,model,product,appointment_date,production_status,line_uid,assigned_mechanic_username")
+      .select("id,job_id,customer_name,phone,brand,model,product,appointment_date,pickup_date,production_status,line_uid,assigned_mechanic_username")
       .eq("appointment_date", tomorrow)
       .limit(100);
     if (error) throw error;
@@ -29,7 +29,10 @@ serve(async (req) => {
     for (const booking of data ?? []) {
       if (isStopStatus(booking.production_status)) continue;
 
-      const staffMsg = formatAppointmentReminderStaffTelegram(booking, tomorrow);
+      const staffMsg = formatAppointmentReminderStaffTelegram({
+        ...booking,
+        assigned_mechanic_username: booking.assigned_mechanic_username || settings.booking_mechanic_default,
+      }, tomorrow);
       const tgResult = await sendTelegramMessage(chatId, staffMsg);
       const tgOk = Boolean(tgResult?.ok);
       if (tgOk) telegramSent += 1;

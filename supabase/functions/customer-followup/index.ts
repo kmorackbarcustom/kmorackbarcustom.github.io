@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { formatMechanicJobLine } from "../_shared/formatters.ts";
 
 const TIME_ZONE = "Asia/Bangkok";
 
@@ -172,7 +173,7 @@ serve(async (req) => {
     // ---- Bookings: ลูกค้าที่ผูก LINE แล้ว ----------------
     const { data: bookings, error: bookingsError } = await supabase
       .from("bookings")
-      .select("id,job_id,customer_name,phone,brand,model,product,color,appointment_date,pickup_date,production_status,line_uid")
+      .select("id,job_id,customer_name,phone,brand,model,product,color,appointment_date,pickup_date,production_status,line_uid,assigned_mechanic_username")
       .not("line_uid", "is", null)
       .neq("line_uid", "")
       .limit(500);
@@ -198,7 +199,7 @@ serve(async (req) => {
           `รถ: ${b.brand} ${b.model}`,
           "มารับได้เลย หรือถ้าติดธุระรบกวนแจ้งร้านล่วงหน้าครับ",
         ].join("\n");
-        staffMsg = `📢 <b>นัดรับรถวันนี้!</b> ${b.job_id} — ${escapeHtml(b.customer_name)} (${escapeHtml(b.phone)}) — LINE แจ้งลูกค้าแล้ว`;
+        staffMsg = `📢 <b>รับรถวันนี้</b> (LINE แจ้งลูกค้าแล้ว)\n${formatMechanicJobLine("booking", b, settings.booking_mechanic_default, today)}`;
       } else if (b.pickup_date === tomorrow) {
         notifyType = "customer_pickup_tomorrow";
         lineMsg = [
@@ -208,7 +209,7 @@ serve(async (req) => {
           `รถ: ${b.brand} ${b.model}`,
           "ถ้าต้องเลื่อนนัด รบกวนทัก LINE หรือโทรแจ้งร้านล่วงหน้าครับ",
         ].join("\n");
-        staffMsg = `📢 <b>นัดรับรถพรุ่งนี้</b> ${b.job_id} — ${escapeHtml(b.customer_name)} — LINE แจ้งลูกค้าแล้ว`;
+        staffMsg = `📢 <b>รับรถพรุ่งนี้</b> (LINE แจ้งลูกค้าแล้ว)\n${formatMechanicJobLine("booking", b, settings.booking_mechanic_default, today)}`;
       } else if (isDone(b.production_status) && b.pickup_date && b.pickup_date < today) {
         notifyType = "customer_ready_unpicked";
         lineMsg = [
@@ -219,7 +220,7 @@ serve(async (req) => {
           `นัดรับเดิม: ${formatDateThai(b.pickup_date)}`,
           "สะดวกมารับได้เลยครับ",
         ].join("\n");
-        staffMsg = `⚠️ <b>งานเสร็จแต่ยังไม่มารับ</b> ${b.job_id} — ${escapeHtml(b.customer_name)} — LINE ทวงลูกค้าแล้ว`;
+        staffMsg = `⚠️ <b>เสร็จแล้วยังไม่มารับ</b> (LINE แจ้งลูกค้าแล้ว)\n${formatMechanicJobLine("booking", b, settings.booking_mechanic_default, today)}`;
       } else if (b.appointment_date && b.appointment_date < yesterday && String(b.production_status ?? "") === "รอเริ่มงาน") {
         notifyType = "customer_no_show";
         lineMsg = [
@@ -228,7 +229,7 @@ serve(async (req) => {
           `งาน: ${b.job_id}`,
           "สะดวกเมื่อไหร่ แจ้งร้านได้เลยเพื่อจัดคิวใหม่ครับ",
         ].join("\n");
-        staffMsg = `⚠️ <b>ลูกค้าไม่มาตามนัด</b> ${b.job_id} — ${escapeHtml(b.customer_name)} (${escapeHtml(b.phone)}) — LINE ทวงลูกค้าแล้ว`;
+        staffMsg = `⚠️ <b>ไม่มาตามนัด</b> (LINE แจ้งลูกค้าแล้ว)\n👤 ${escapeHtml(b.customer_name)} (${escapeHtml(b.phone)})\n${formatMechanicJobLine("booking", b, settings.booking_mechanic_default, today)}`;
       }
 
       if (!notifyType) { bookingSkipped += 1; continue; }
@@ -262,7 +263,7 @@ serve(async (req) => {
     // ---- Orders: ลูกค้าที่ผูก LINE แล้ว ----------------
     const { data: orders, error: ordersError } = await supabase
       .from("orders")
-      .select("id,order_id,customer_name,brand,model,items,color,due_date,status,line_user_id")
+      .select("id,order_id,customer_name,brand,model,items,color,due_date,status,line_user_id,assigned_mechanic_username")
       .not("line_user_id", "is", null)
       .neq("line_user_id", "")
       .limit(500);
@@ -289,7 +290,7 @@ serve(async (req) => {
           `รายการ: ${formatItems(o.items)}`,
           "ทีมงานจะติดต่อเรื่องการรับสินค้าครับ",
         ].join("\n");
-        staffMsg = `📢 <b>ออเดอร์กำหนดส่งพรุ่งนี้</b> ${escapeHtml(o.order_id)} — ${escapeHtml(o.customer_name)} — LINE แจ้งลูกค้าแล้ว`;
+        staffMsg = `📢 <b>ต้องส่งพรุ่งนี้</b> (LINE แจ้งลูกค้าแล้ว)\n${formatMechanicJobLine("order", o, settings.order_mechanic_default, today)}`;
       } else if (delta === 0) {
         notifyType = "customer_order_due_today";
         lineMsg = [
@@ -298,7 +299,7 @@ serve(async (req) => {
           `ออเดอร์: ${o.order_id}`,
           "ทีมงานจะติดต่อเรื่องการรับสินค้าครับ",
         ].join("\n");
-        staffMsg = `📢 <b>ออเดอร์กำหนดส่งวันนี้</b> ${escapeHtml(o.order_id)} — ${escapeHtml(o.customer_name)} — LINE แจ้งลูกค้าแล้ว`;
+        staffMsg = `📢 <b>ต้องส่งวันนี้</b> (LINE แจ้งลูกค้าแล้ว)\n${formatMechanicJobLine("order", o, settings.order_mechanic_default, today)}`;
       } else if (delta < 0) {
         notifyType = "customer_order_overdue";
         lineMsg = [
@@ -307,7 +308,7 @@ serve(async (req) => {
           `ออเดอร์: ${o.order_id}`,
           "ขออภัยในความล่าช้า ทีมงานจะติดต่อกลับโดยเร็วครับ",
         ].join("\n");
-        staffMsg = `🔴 <b>ออเดอร์เลยกำหนดส่ง</b> ${escapeHtml(o.order_id)} — ${escapeHtml(o.customer_name)} — LINE แจ้งลูกค้าแล้ว`;
+        staffMsg = `🔴 <b>เลยกำหนดส่ง</b> (LINE แจ้งลูกค้าแล้ว)\n${formatMechanicJobLine("order", o, settings.order_mechanic_default, today)}`;
       }
 
       if (!notifyType) { orderSkipped += 1; continue; }

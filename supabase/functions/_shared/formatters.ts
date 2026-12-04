@@ -1,4 +1,4 @@
-import { diffDays, TIME_ZONE } from "./constants.ts";
+import { diffDays, isStopStatus, STATUS_LABELS, TIME_ZONE } from "./constants.ts";
 
 type Booking = {
   job_id: string;
@@ -87,51 +87,120 @@ export function formatItems(items: unknown): string {
   return JSON.stringify(items);
 }
 
-export function formatBookingFollowup(booking: Booking): string {
-  const days = booking.appointment_date ? Math.max(diffDays(booking.appointment_date), 0) : 0;
+type MechanicJob = {
+  brand: string | null;
+  model: string | null;
+  product?: string | null;
+  pickup_date?: string | null;
+  appointment_date?: string | null;
+  production_status?: string | null;
+  status?: string | null;
+  due_date?: string | null;
+  items?: unknown;
+  assigned_mechanic_username?: string | null;
+};
 
+function formatMechanicDateThai(dateString: string | null | undefined): string {
+  if (!dateString) return "ยังไม่กำหนดวัน";
+  return new Intl.DateTimeFormat("th-TH", {
+    timeZone: TIME_ZONE,
+    month: "short",
+    day: "numeric",
+  }).format(new Date(`${dateString}T00:00:00+07:00`));
+}
+
+function formatBike(brand: string | null, model: string | null): string {
+  return [brand, model].map((part) => String(part ?? "").trim()).filter(Boolean).join(" ");
+}
+
+function formatOrderItems(items: unknown): string {
+  let values: unknown = items;
+  if (typeof items === "string") {
+    try {
+      values = JSON.parse(items);
+    } catch {
+      values = items;
+    }
+  }
+  if (Array.isArray(values) && values.length > 1) {
+    const filtered = values.filter((item) => formatItems([item]).trim() !== "อื่นๆ / ระบุเพิ่มเติม");
+    if (filtered.length) return formatItems(filtered);
+  }
+  const formatted = formatItems(items);
+  return formatted;
+}
+
+function formatBookingItems(product: string | null | undefined): string {
+  const items = String(product ?? "")
+    .split(/\r?\n/)
+    .map((item) => item.trim().replace(/^-+\s*/, ""))
+    .filter(Boolean);
+  return items.length ? items.join(", ") : "-";
+}
+
+/** Shared one-line mechanic-facing job summary for Telegram group messages. */
+export function formatMechanicJobLine(
+  kind: "booking" | "order",
+  row: MechanicJob,
+  defaultMechanic?: string | null,
+  today?: string,
+): string {
+  const isBooking = kind === "booking";
+  const job = row;
+  const date = isBooking ? job.pickup_date || job.appointment_date : job.due_date;
+  const status = isBooking ? job.production_status : job.status;
+  const bike = formatBike(job.brand, job.model);
+  const items = isBooking ? formatBookingItems(job.product) : formatOrderItems(job.items);
+  const verb = isBooking ? "จบ" : "ส่ง";
+  const dayText = date ? `${verb} ${formatMechanicDateThai(date)}` : "ยังไม่กำหนดวัน";
+  const overdue = date && !isStopStatus(status) ? diffDays(date, today) : 0;
+  const overdueText = overdue > 0 ? ` (เลย ${overdue} วัน)` : "";
+  const mechanic = String(row.assigned_mechanic_username ?? "").trim() || defaultMechanic;
+  return `• ${bike ? `${escapeHtml(bike)} — ` : ""}${escapeHtml(items)} · ${dayText}${overdueText} · ${mechanicMention(mechanic)}`;
+}
+
+function formatStatus(status: string | null): string {
+  const value = String(status ?? "");
+  return escapeHtml(STATUS_LABELS[value] ?? (value || "-"));
+}
+
+function followupDateText(date: string | null, verb: "ส่ง" | "จบ"): string {
+  if (!date) return `${verb} ยังไม่กำหนดวัน`;
+  const delta = diffDays(date);
+  const relative = delta > 0 ? `เลย ${delta} วัน` : delta === 0 ? "วันนี้" : `อีก ${Math.abs(delta)} วัน`;
+  return `${verb} ${formatMechanicDateThai(date)} (${relative})`;
+}
+
+export function formatBookingFollowup(booking: Booking): string {
+  const bike = formatBike(booking.brand, booking.model);
   return [
-    `👤 ลูกค้า: ${escapeHtml(booking.customer_name)}`,
-    `🏍️ รถ: ${escapeHtml(booking.brand)} ${escapeHtml(booking.model)}`,
-    `📦 งาน: ${escapeHtml(booking.product)}`,
-    `📅 นัดเข้า: ${formatDateThai(booking.appointment_date)} (ค้าง ${days} วัน)`,
-    `📦 นัดรับ: ${formatDateThai(booking.pickup_date)}`,
-    `🔧 ${escapeHtml(booking.production_status)}`,
-    `👷 ${mechanicMention(booking.assigned_mechanic_username)}`,
-    "",
-    "❓ งานนี้ถึงไหนแล้ว?",
+    `🏍️ ${bike ? escapeHtml(bike) : ""}`,
+    `🔧 ${escapeHtml(formatBookingItems(booking.product))}`,
+    `📅 ต้อง${followupDateText(booking.pickup_date || booking.appointment_date, "จบ")}`,
+    `👷 ${mechanicMention(booking.assigned_mechanic_username)} · ตอนนี้: ${formatStatus(booking.production_status)}`,
+    "❓ ถึงไหนแล้ว? กดปุ่มด้านล่าง",
   ].join("\n");
 }
 
 export function formatOrderFollowup(order: Order): string {
-  const dueDelta = order.due_date ? diffDays(order.due_date) : 0;
-  const statusText = dueDelta > 0 ? `ค้าง ${dueDelta} วัน` : `เหลือ ${Math.abs(dueDelta)} วัน`;
-
+  const bike = formatBike(order.brand, order.model);
   return [
-    `👤 ลูกค้า: ${escapeHtml(order.customer_name)}`,
-    `🏍️ รถ: ${escapeHtml(order.brand)} ${escapeHtml(order.model)}`,
-    `📦 งาน: ${escapeHtml(formatItems(order.items))}`,
-    `📅 กำหนดส่ง: ${formatDateThai(order.due_date)} (${statusText})`,
-    `🔧 ${escapeHtml(order.status)}`,
-    `👷 ${mechanicMention(order.assigned_mechanic_username)}`,
-    "",
-    "❓ งานนี้ถึงไหนแล้ว?",
+    `🏍️ ${bike ? escapeHtml(bike) : ""}`,
+    `🔧 ${escapeHtml(formatOrderItems(order.items))}`,
+    `📅 ต้อง${followupDateText(order.due_date, "ส่ง")}`,
+    `👷 ${mechanicMention(order.assigned_mechanic_username)} · ตอนนี้: ${formatStatus(order.status)}`,
+    "❓ ถึงไหนแล้ว? กดปุ่มด้านล่าง",
   ].join("\n");
 }
 
 export function formatPickupReminder(booking: Booking, reminderDate: string): string {
   return [
-    `📢 <b>แจ้งเตือนนัดรับรถพรุ่งนี้</b> (${formatDateThai(reminderDate)})`,
+    `📢 <b>พรุ่งนี้ลูกค้านัดรับรถ</b> (${formatDateThai(reminderDate)})`,
     "",
-    `📋 งาน: ${escapeHtml(booking.job_id)}`,
-    `👤 ลูกค้า: ${escapeHtml(booking.customer_name)}`,
-    `📞 เบอร์: ${escapeHtml(booking.phone)}`,
-    `🏍️ รถ: ${escapeHtml(booking.brand)} ${escapeHtml(booking.model)}`,
-    `📦 งาน: ${escapeHtml(booking.product)}`,
-    `🔧 สถานะ: ${escapeHtml(booking.production_status)}`,
-    `👷 ช่าง: ${mechanicMention(booking.assigned_mechanic_username)}`,
+    formatMechanicJobLine("booking", booking),
+    `🔧 สถานะ: ${formatStatus(booking.production_status)}`,
     "",
-    "✅ อย่าลืมเตรียมรถให้พร้อม!",
+    "✅ เตรียมรถให้พร้อม",
   ].join("\n");
 }
 
@@ -147,17 +216,12 @@ export function formatAppointmentReminderLine(booking: Booking): string {
 
 export function formatAppointmentReminderStaffTelegram(booking: Booking, reminderDate: string): string {
   return [
-    `📢 <b>แจ้งเตือนนัดเข้าร้านพรุ่งนี้</b> (${formatDateThai(reminderDate)})`,
+    `📢 <b>พรุ่งนี้ลูกค้านัดเข้าร้าน</b> (${formatDateThai(reminderDate)})`,
     "",
-    `📋 งาน: ${escapeHtml(booking.job_id)}`,
     `👤 ลูกค้า: ${escapeHtml(booking.customer_name)}`,
     `📞 เบอร์: ${escapeHtml(booking.phone)}`,
-    `🏍️ รถ: ${escapeHtml(booking.brand)} ${escapeHtml(booking.model)}`,
-    `📦 งาน: ${escapeHtml(booking.product)}`,
-    `🔧 สถานะ: ${escapeHtml(booking.production_status)}`,
-    `👷 ช่าง: ${mechanicMention(booking.assigned_mechanic_username)}`,
-    booking.line_uid ? "🟢 มี LINE UID" : "⚪ ยังไม่มี LINE UID",
+    formatMechanicJobLine("booking", booking),
     "",
-    "☎️ โทรยืนยันคิวกับลูกค้าก่อนเข้าร้านพรุ่งนี้",
+    "☎️ โทรยืนยันคิวกับลูกค้า",
   ].join("\n");
 }
