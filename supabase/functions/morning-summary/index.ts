@@ -93,7 +93,7 @@ serve(async (req) => {
       section("⏰ ออเดอร์ค้างส่ง", overdueOrders, "order", orderDefault, today),
       section("📦 ออเดอร์ต้องส่งวันนี้", todayDueOrders, "order", orderDefault, today),
       section("📋 ออเดอร์ที่เหลือ", remainingOrders, "order", orderDefault, today),
-      section("🔴 งานหน้าร้านค้าง", overdueBookings, "booking", bookingDefault, today),
+      section("🔴 หน้าร้าน: ถึงวันนัดแล้ว ยังไม่เสร็จ", overdueBookings, "booking", bookingDefault, today),
       section("📅 รถนัดเข้าวันนี้", todayBookings, "booking", bookingDefault, today),
     ].filter((value): value is string => Boolean(value));
     const uniqueOrderIds = new Set([...overdueOrders, ...todayDueOrders, ...remainingOrders].map((row) => row.id));

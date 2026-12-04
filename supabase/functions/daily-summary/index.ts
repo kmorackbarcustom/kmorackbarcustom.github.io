@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { dateOnlyInBangkok, diffDays, isStopStatus } from "../_shared/constants.ts";
+import { dateOnlyInBangkok, isStopStatus } from "../_shared/constants.ts";
 import { createServiceClient, getSettings, jsonResponse } from "../_shared/database.ts";
 import { formatDateThai, formatMechanicJobLine } from "../_shared/formatters.ts";
 import { shouldRunAtBangkokHour } from "../_shared/schedule.ts";
@@ -98,7 +98,7 @@ serve(async (req) => {
     const message = [
       `📊 <b>สรุปงานประจำวัน</b> (${formatDateThai(today)})`,
       "",
-      section("🔧 งานหน้าร้าน · 🔴 ค้าง", overdueBookings, "booking", settings.booking_mechanic_default || null, today),
+      section("🔧 งานหน้าร้าน · 🔴 ถึงวันนัดแล้ว ยังไม่เสร็จ", overdueBookings, "booking", settings.booking_mechanic_default || null, today),
       "",
       section("🔧 งานหน้าร้าน · 🟡 กำลังทำ", activeBookings, "booking", settings.booking_mechanic_default || null, today),
       "",
@@ -114,7 +114,7 @@ serve(async (req) => {
       "📈 <b>สรุปรวม</b>",
       `• งานทั้งหมดที่ Active: ${new Set([...Array.from(bookingActive, (id) => `booking:${id}`), ...Array.from(orderActive, (id) => `order:${id}`)]).size} งาน`,
       `• เสร็จวันนี้: ${new Set([...Array.from(bookingDone, (id) => `booking:${id}`), ...Array.from(orderDone, (id) => `order:${id}`)]).size} งาน`,
-      `• ค้าง (เกินกำหนด): ${new Set([...overdueBookings.map((row) => `booking:${row.id}`), ...overdueOrders.map((row) => `order:${row.id}`)]).size} งาน`,
+      `• ค้างรวม: ${new Set([...overdueBookings.map((row) => `booking:${row.id}`), ...overdueOrders.map((row) => `order:${row.id}`)]).size} งาน`,
     ].join("\n");
 
     const result = await sendTelegramMessage(chatId, message);
