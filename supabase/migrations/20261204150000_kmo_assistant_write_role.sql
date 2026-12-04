@@ -1,4 +1,4 @@
--- KMO assistant (Hermes): one write role without DELETE, and read views over all of public.
+-- KMO assistant: one write role without DELETE, and read views over all of public.
 -- Orders/bookings are written only through shop functions. Other shop tables: INSERT/UPDATE.
 -- Existing grants of PUBLIC and other roles are not touched.
 BEGIN;
@@ -83,7 +83,7 @@ BEGIN
     IF note_text IS NOT NULL THEN sets := array_append(sets,format('note = CASE WHEN note IS NULL OR note = %L THEN $2 ELSE note || chr(10) || $2 END','')); END IF;
   END IF;
   IF cardinality(sets)=0 THEN RAISE EXCEPTION 'KMO_NO_CHANGES'; END IF;
-  PERFORM set_config('kmo.actor','hermes-owner',true);
+  PERFORM set_config('kmo.actor','assistant-owner',true);
   EXECUTE 'UPDATE public.bookings SET '||array_to_string(sets,', ')||' WHERE id=$1.id RETURNING *'
     INTO changed USING r, note_text;
   RETURN jsonb_build_object('job_id',changed.job_id,'id',changed.id,'queue_status',changed.queue_status,
@@ -122,7 +122,7 @@ BEGIN
   IF p_changes ? 'note_append' AND nullif(btrim(p_changes->>'note_append'),'') IS NOT NULL THEN
     sets:=array_append(sets,format('note = CASE WHEN note IS NULL OR note = %L THEN $2 ELSE note || chr(10) || $2 END',''));
   END IF;
-  PERFORM set_config('kmo.actor','hermes-owner',true);
+  PERFORM set_config('kmo.actor','assistant-owner',true);
   IF cardinality(sets)>0 THEN
     EXECUTE 'UPDATE public.orders SET '||array_to_string(sets,', ')||' WHERE id=$1.id' USING r,p_changes->>'note_append';
   END IF;
@@ -146,9 +146,9 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 BEGIN
   IF p_channel NOT IN ('Shopee','LINE','Facebook','หน้าร้าน','อื่นๆ') THEN RAISE EXCEPTION 'KMO_BAD_CHANNEL'; END IF;
-  PERFORM set_config('kmo.actor','hermes-owner',true);
-  PERFORM set_config('kmo.source','hermes',true);
-  RETURN public.kmo_order_submit(coalesce(p_payload,'{}'::jsonb)||jsonb_build_object('actor','hermes-owner'),p_channel);
+  PERFORM set_config('kmo.actor','assistant-owner',true);
+  PERFORM set_config('kmo.source','assistant',true);
+  RETURN public.kmo_order_submit(coalesce(p_payload,'{}'::jsonb)||jsonb_build_object('actor','assistant-owner'),p_channel);
 END
 $function$;
 
