@@ -1215,8 +1215,8 @@
         if (isToday) cell.classList.add('today');
 
         let labelText = '';
-        if (!isPast && !isHol && !isTue) {
-          labelText = isFullyClosed ? t('closed') : t(remaining === 1 ? 'availableSingle' : 'available', { count: remaining });
+        if (!isPast) {
+          labelText = isHol || isTue || isFullyClosed ? t('closed') : t(remaining === 1 ? 'availableSingle' : 'available', { count: remaining });
         }
 
         cell.innerHTML = `
