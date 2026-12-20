@@ -988,7 +988,9 @@
     let currentMonth = new Date();
     let selectedDate = null;
     let availabilityData = {};
-    let holidays = new Set();
+    // ปิดรับคิวเข้าร้านชั่วคราว (ไม่ใส่ตาราง holidays เพราะตารางนั้นหยุดคิวผลิตด้วย) พ้น 25/12/2026 ลบรายการนี้ได้
+    const INTAKE_CLOSED = ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25'];
+    let holidays = new Set(INTAKE_CLOSED);
     let latestSlipMessage = '';
     let cartMeta = null;
     const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -1108,7 +1110,7 @@
           }
         });
         const data = await res.json();
-        holidays = new Set(data.map(h => h.date));
+        holidays = new Set([...INTAKE_CLOSED, ...data.map(h => h.date)]);
       } catch (err) {
         console.error('โหลด holidays ไม่ได้:', err);
       }
@@ -1344,6 +1346,10 @@
           estimated_total: cartMeta && Number.isFinite(Number(cartMeta.estimated_total)) ? Number(cartMeta.estimated_total) : null,
           source_page: cartMeta?.source_page || null
         };
+
+        if (holidays.has(data.appointment_date)) {
+          throw new Error(`วันที่เลือก (${data.appointment_date}) ปิดรับคิว กรุณาเลือกวันใหม่`);
+        }
 
         // ปฏิทินเช็คได้แค่ตอนโหลดเดือน ต้อง re-check วันรับรถเข้าจริงก่อนบันทึก
         // กันคิวชนที่ปฏิทินตอนโหลดไม่รู้จัก (best-effort กัน race condition ไม่ใช่ DB-level guarantee)
