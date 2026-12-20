@@ -187,9 +187,12 @@
     const filterInput = document.getElementById('filterInput');
 
     let allRecords = [];
+    const PASSCODE_KEY = 'kmo_staff_key'; // รหัสร้านใช้ร่วมกันทุกหน้าหลังบ้าน กรอกครั้งเดียว
+    passcodeInput.value = localStorage.getItem(PASSCODE_KEY) || '';
 
     document.getElementById('clearPasscodeBtn').addEventListener('click', () => {
       passcodeInput.value = '';
+      localStorage.removeItem(PASSCODE_KEY);
       setStatus('ล้าง passcode แล้ว', 'success');
     });
 
@@ -225,6 +228,7 @@
           body: JSON.stringify({}),
         });
         if (res.status === 401) {
+          if (/"unauthorized"/.test(await res.clone().text())) localStorage.removeItem(PASSCODE_KEY);
           passcodeInput.value = '';
           throw new Error('รหัสพนักงานไม่ถูกต้อง');
         }
@@ -238,6 +242,7 @@
         }
         const json = await res.json().catch(() => ({}));
         if (!res.ok || json.ok === false) throw new Error(json.error || `HTTP ${res.status}`);
+        localStorage.setItem(PASSCODE_KEY, staffKey);
 
         allRecords = json.records ?? [];
         setStatus(`โหลดแล้ว ${allRecords.length} รายการ`, 'success');

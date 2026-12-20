@@ -561,7 +561,7 @@
       customerListSeq++;
       historySeq++;
       passcodeInput.value = '';
-      try { sessionStorage.removeItem(STAFF_SESSION_KEY); } catch { /* Storage may be disabled. */ }
+      try { sessionStorage.removeItem(STAFF_SESSION_KEY); localStorage.removeItem(PASSCODE_KEY); } catch { /* Storage may be disabled. */ }
       imageObjectUrls.forEach((url) => URL.revokeObjectURL(url));
       imageObjectUrls.clear();
       selectedCustomer = null;
@@ -592,6 +592,11 @@
       if (value) loadCustomers(0);
     });
 
+    const PASSCODE_KEY = 'kmo_staff_key'; // รหัสร้านใช้ร่วมกันทุกหน้าหลังบ้าน กรอกครั้งเดียว
+    function getSavedPasscode() {
+      try { return localStorage.getItem(PASSCODE_KEY) || ''; } catch { return ''; }
+    }
+
     function getStoredStaffSession() {
       try { return sessionStorage.getItem(STAFF_SESSION_KEY) || ''; } catch { return ''; }
     }
@@ -604,7 +609,7 @@
     }
 
     function requireStaffKey(statusEl) {
-      const staffKey = passcodeInput.value.trim() || getStoredStaffSession();
+      const staffKey = passcodeInput.value.trim() || getStoredStaffSession() || getSavedPasscode();
       if (!staffKey) {
         setStatus(statusEl, 'กรุณากรอกรหัสเข้าใช้งานก่อน', 'error');
         passcodeInput.focus();
@@ -637,10 +642,15 @@
           passcodeInput.value = '';
         } catch { /* Keep the entered passcode when session storage is unavailable. */ }
       }
+      if (res.ok && !usingSession && requestGeneration === authGeneration) {
+        try { localStorage.setItem(PASSCODE_KEY, staffKey); } catch { /* Storage may be disabled. */ }
+      }
       if (res.status === 401) {
         if (usingSession) {
           if (requestGeneration === authGeneration) {
             try { sessionStorage.removeItem(STAFF_SESSION_KEY); } catch { /* Storage may be disabled. */ }
+            // สิทธิ์ 8 ชม. หมดอายุ: ใช้รหัสที่จำไว้ต่อให้เอง
+            if (getSavedPasscode()) return callFunction(action, payload, getSavedPasscode(), asBlob, signal);
           }
           const error = new Error('สิทธิ์เข้าใช้งานหมดอายุ กรุณากรอกรหัสอีกครั้ง');
           error.code = 'staff_session_expired';
@@ -648,6 +658,9 @@
         }
         try { sessionStorage.removeItem(STAFF_SESSION_KEY); } catch { /* Storage may be disabled. */ }
         passcodeInput.value = '';
+        if (staffKey === getSavedPasscode() && /"unauthorized"/.test(await res.clone().text())) {
+          try { localStorage.removeItem(PASSCODE_KEY); } catch { /* Storage may be disabled. */ }
+        }
         throw new Error('รหัสเข้าใช้งานไม่ถูกต้อง');
       }
       if (res.status === 429) {
@@ -734,7 +747,7 @@
     async function refreshInbox() {
       if (inboxRefreshBusy || document.visibilityState !== 'visible' ||
         activeCustomerLoads || activeHistoryLoads ||
-        (!getStoredStaffSession() && !passcodeInput.value.trim())) return;
+        (!getStoredStaffSession() && !getSavedPasscode() && !passcodeInput.value.trim())) return;
       inboxRefreshBusy = true;
       let timeout;
       try {
@@ -743,7 +756,7 @@
         const signal = controller.signal;
         await loadCustomers(pageOffset, true, signal);
         if (selectedCustomer && !activeHistoryLoads &&
-          (getStoredStaffSession() || passcodeInput.value.trim())) {
+          (getStoredStaffSession() || getSavedPasscode() || passcodeInput.value.trim())) {
           await loadHistory(0, true, signal);
         }
       } finally {
@@ -1055,7 +1068,7 @@
     }
 
     try {
-      if (sessionStorage.getItem(STAFF_SESSION_KEY)) void loadCustomers(0);
+      if (getStoredStaffSession() || getSavedPasscode()) void loadCustomers(0);
     } catch { /* Storage may be disabled; the passcode field remains available. */ }
   </script>
 </body>

@@ -316,7 +316,7 @@
     const SUPA_URL = 'https://xfhpwxjywqgqefbncumm.supabase.co';
     const SUPA_KEY = 'sb_publishable_8sBSio03fAXOoBK3inSnSQ_gTXsEVGT';
     const PRODUCTS_PROXY_URL = `${SUPA_URL}/functions/v1/internal-proxy/products`;
-    const PASSCODE_KEY = 'kmo_products_staff_key';
+    const PASSCODE_KEY = 'kmo_staff_key'; // รหัสร้านใช้ร่วมกันทุกหน้าหลังบ้าน กรอกครั้งเดียว
 
     const form = document.getElementById('productForm');
     const passcodeInput = document.getElementById('staffPasscode');
@@ -390,7 +390,7 @@
           body: JSON.stringify(payload),
         });
 
-        if (res.status === 401) {
+        if (res.status === 401 && /x-staff-key/i.test(await res.clone().text())) {
           sessionStorage.removeItem(PASSCODE_KEY);
           localStorage.removeItem(PASSCODE_KEY);
           throw new Error('รหัสพนักงานไม่ถูกต้อง');
@@ -456,7 +456,7 @@
           body: file,
         });
 
-        if (res.status === 401) {
+        if (res.status === 401 && /x-staff-key/i.test(await res.clone().text())) {
           sessionStorage.removeItem(PASSCODE_KEY);
           localStorage.removeItem(PASSCODE_KEY);
           throw new Error('รหัสพนักงานไม่ถูกต้อง');
@@ -673,7 +673,7 @@
           },
         });
 
-        if (res.status === 401) {
+        if (res.status === 401 && /x-staff-key/i.test(await res.clone().text())) {
           sessionStorage.removeItem(PASSCODE_KEY);
           localStorage.removeItem(PASSCODE_KEY);
           throw new Error('รหัสพนักงานไม่ถูกต้อง');

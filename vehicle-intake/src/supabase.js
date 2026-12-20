@@ -23,7 +23,7 @@ async function fetchWithProxy(endpoint, options = {}) {
         },
     });
 
-    if (res.status === 401) {
+    if (res.status === 401 && /x-staff-key/i.test(await res.clone().text())) {
         localStorage.removeItem('kmo_staff_key');
         alert('รหัสผ่านร้านไม่ถูกต้อง กรุณารีเฟรชเพื่อเข้าสู่ระบบใหม่');
         throw new Error('Unauthorized');

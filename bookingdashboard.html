@@ -855,7 +855,7 @@
         },
       });
 
-      if (res.status === 401) {
+      if (res.status === 401 && /x-staff-key/i.test(await res.clone().text())) {
         localStorage.removeItem("kmo_staff_key");
         alert("รหัสผ่านร้านไม่ถูกต้อง กรุณารีเฟรชหน้าจอใหม่เพื่อใส่รหัสอีกครั้ง");
         throw new Error("Unauthorized");

@@ -276,7 +276,7 @@
     const SUPA_URL = 'https://xfhpwxjywqgqefbncumm.supabase.co';
     const SUPA_KEY = 'sb_publishable_8sBSio03fAXOoBK3inSnSQ_gTXsEVGT';
     const PROXY_URL = `${SUPA_URL}/functions/v1/internal-proxy`;
-    const PASSCODE_KEY = 'kmo_shop_config_staff_key';
+    const PASSCODE_KEY = 'kmo_staff_key'; // รหัสร้านใช้ร่วมกันทุกหน้าหลังบ้าน กรอกครั้งเดียว
     const SHOP_INFO_KEYS = ['shop_name', 'shop_description', 'shop_address', 'shop_contact', 'shop_hours', 'session_ttl_hours'];
 
     const passcodeInput = document.getElementById('staffPasscode');
@@ -331,7 +331,7 @@
           ...(options.headers || {}),
         },
       });
-      if (res.status === 401) {
+      if (res.status === 401 && /x-staff-key/i.test(await res.clone().text())) {
         sessionStorage.removeItem(PASSCODE_KEY);
         localStorage.removeItem(PASSCODE_KEY);
         throw new Error('รหัสพนักงานไม่ถูกต้อง');
