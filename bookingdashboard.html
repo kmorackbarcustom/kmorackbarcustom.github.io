@@ -1021,29 +1021,29 @@
       bookingsList.innerHTML = filtered.map(booking => `
         <div class="booking-card">
           <div class="booking-header">
-            <div class="booking-id">${booking.job_id || '-'}</div>
+            <div class="booking-id">${escapeHtml(booking.job_id || '-')}</div>
             <div class="booking-status">
               <span class="badge ${getProductionBadgeClass(booking.production_status)}">
-                ${booking.production_status || 'ไม่ระบุ'}
+                ${escapeHtml(booking.production_status || 'ไม่ระบุ')}
               </span>
             </div>
           </div>
           <div class="booking-info">
             <div class="info-item">
               <div class="info-label">ลูกค้า</div>
-              <div class="info-value">${booking.customer_name || '-'}</div>
+              <div class="info-value">${escapeHtml(booking.customer_name || '-')}</div>
             </div>
             <div class="info-item">
               <div class="info-label">เบอร์โทร</div>
-              <div class="info-value">${booking.phone || '-'}</div>
+              <div class="info-value">${escapeHtml(booking.phone || '-')}</div>
             </div>
             <div class="info-item">
               <div class="info-label">รถ</div>
-              <div class="info-value">${booking.brand || ''} ${booking.model || ''}</div>
+              <div class="info-value">${escapeHtml(booking.brand || '')} ${escapeHtml(booking.model || '')}</div>
             </div>
             <div class="info-item">
               <div class="info-label">รายการ</div>
-              <div class="info-value">${booking.product || '-'}</div>
+              <div class="info-value">${escapeHtml(booking.product || '-')}</div>
             </div>
             <div class="info-item">
               <div class="info-label">วันนัด</div>
@@ -1060,9 +1060,9 @@
               ${booking.images.map((url, idx) => `
                 <img class="booking-img-thumb"
                      src="${PLACEHOLDER_IMG}"
-                     data-src="${url}"
+                     data-src="${escapeHtml(url)}"
                      alt="รูป ${idx + 1}"
-                     onclick="openLightboxForBooking(${booking.id}, ${idx})"
+                     data-action="lightbox" data-booking-id="${escapeHtml(booking.id)}" data-image-index="${idx}"
                 >
               `).join('')}
             </div>
@@ -1075,6 +1075,21 @@
 
       bookingsList.querySelectorAll('.booking-img-thumb[data-src]').forEach(img => {
         resolveBookingImageSrc(img.dataset.src).then(src => { if (src) img.src = src; });
+      });
+      bookingsList.querySelectorAll('[data-action="lightbox"]').forEach(button => {
+        button.addEventListener('click', () => {
+          const bookingId = Number(button.dataset.bookingId);
+          const imageIndex = Number(button.dataset.imageIndex);
+          if (Number.isSafeInteger(bookingId) && Number.isInteger(imageIndex)) openLightboxForBooking(bookingId, imageIndex);
+        });
+      });
+      bookingsList.querySelectorAll('[data-action="status"], [data-action="cancel"]').forEach(button => {
+        button.addEventListener('click', () => {
+          const bookingId = Number(button.dataset.bookingId);
+          if (!Number.isSafeInteger(bookingId)) return;
+          if (button.dataset.action === 'cancel') cancelBooking(bookingId);
+          else updateStatus(bookingId, button.dataset.status);
+        });
       });
     }
 
@@ -1095,17 +1110,17 @@
       const statusButtons = `
         <div class="status-buttons">
           <button class="status-btn waiting ${currentStatus === 'รอเริ่มงาน' ? 'active' : ''}"
-                  onclick="updateStatus(${booking.id}, 'รอเริ่มงาน')"
+                  data-action="status" data-booking-id="${escapeHtml(booking.id)}" data-status="รอเริ่มงาน"
                   ${currentStatus === 'รอเริ่มงาน' ? 'disabled' : ''}>
             รอเริ่มงาน
           </button>
           <button class="status-btn working ${currentStatus === 'กำลังทำ' ? 'active' : ''}"
-                  onclick="updateStatus(${booking.id}, 'กำลังทำ')"
+                  data-action="status" data-booking-id="${escapeHtml(booking.id)}" data-status="กำลังทำ"
                   ${currentStatus === 'กำลังทำ' ? 'disabled' : ''}>
             กำลังทำ
           </button>
           <button class="status-btn done ${currentStatus === 'เสร็จ' ? 'active' : ''}"
-                  onclick="updateStatus(${booking.id}, 'เสร็จ')"
+                  data-action="status" data-booking-id="${escapeHtml(booking.id)}" data-status="เสร็จ"
                   ${currentStatus === 'เสร็จ' ? 'disabled' : ''}>
             เสร็จ
           </button>
@@ -1114,7 +1129,7 @@
 
       const actionButtons = `
         <div class="action-buttons">
-          <button class="btn btn-sm btn-danger" onclick="cancelBooking(${booking.id})">ยกเลิก</button>
+          <button class="btn btn-sm btn-danger" data-action="cancel" data-booking-id="${escapeHtml(booking.id)}">ยกเลิก</button>
         </div>
       `;
 
