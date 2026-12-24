@@ -19,7 +19,12 @@ function makeButton(attributes, tagName) {
     dataset: {},
     listeners: {},
     disabled: /\sdisabled(?:\s|$)/i.test(attributes),
-    addEventListener(type, callback) { this.listeners[type] = callback; }
+    addEventListener(type, callback) {
+      (this.listeners[type] ??= []).push(callback);
+    },
+    click() {
+      for (const callback of this.listeners.click ?? []) callback();
+    }
   };
   for (const [, key, value] of attributes.matchAll(/\b(data-[\w-]+)="([^"]*)"/g)) {
     const datasetKey = key.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
@@ -99,40 +104,75 @@ test('booking dashboard escapes each customer controlled text field', () => {
 test('booking images and booking IDs use escaped data attributes without inline handlers', () => {
   const imageUrl = '" onerror="window.__x=1';
   const bookingId = '123" onclick="window.__x=1';
-  const { html, escapeHtml } = renderDashboardBooking(booking({ id: bookingId, images: [imageUrl] }));
+  const { html, list, escapeHtml } = renderDashboardBooking(booking({ id: bookingId, images: [imageUrl] }));
   assert.ok(html.includes(`data-src="${escapeHtml(imageUrl)}"`));
-  assert.ok(html.includes(`data-booking-id="${escapeHtml(bookingId)}"`));
+  const bookingIdAttributes = [...html.matchAll(/\bdata-booking-id="([^"]*)"/g)].map(match => match[1]);
+  assert.equal(bookingIdAttributes.length, 5, 'image, three status buttons, and cancel each carry the booking ID');
+  assert.deepEqual(bookingIdAttributes, Array(5).fill(escapeHtml(bookingId)));
+  assert.ok(!html.includes(bookingId), 'the raw booking ID is absent from rendered HTML');
+  assert.equal(list.images.length, 1);
   assert.doesNotMatch(html, /\bonclick\s*=\s*["']/i);
 });
 
-test('renderCartMeta escapes customer controlled cart names in the rendered card', () => {
+test('renderCartMeta escapes cart name and quantity payloads and uses item ID when name is absent', () => {
   const cartName = '<svg onload="window.__x=1">';
+  const quantity = '<img src=x onerror="window.__x=2">';
+  const itemId = '<svg onload="window.__x=3">';
   const { html, escapeHtml } = renderDashboardBooking(booking({
-    cart_meta: { items: [{ name: cartName, quantity: 1, subtotal: 50 }] }, estimated_total: 50
+    cart_meta: { items: [
+      { name: cartName, quantity: 1, subtotal: 50 },
+      { name: 'Cart quantity', quantity, subtotal: 25 },
+      { id: itemId, quantity: 1, subtotal: 10 }
+    ] }, estimated_total: 85
   }));
   assert.ok(html.includes(escapeHtml(cartName)));
   assert.ok(!html.includes(cartName));
+  assert.ok(html.includes(escapeHtml(quantity)), 'a customer controlled quantity is encoded');
+  assert.ok(!html.includes(quantity));
+  assert.ok(html.includes(escapeHtml(itemId)), 'item.id is rendered when item.name is absent');
+  assert.ok(!html.includes(itemId));
 });
 
-test('status and cancel listeners pass the numeric booking ID and original status', () => {
+test('status and cancel clicks fire once before and after rerender', () => {
   const { list, calls, context } = renderDashboardBooking(booking());
-  const statusButtons = list.buttons.filter(item => item.dataset.action === 'status');
-  assert.equal(statusButtons.find(item => item.dataset.status === 'กำลังทำ').disabled, true);
-  for (const button of statusButtons.filter(item => !item.disabled)) {
-    button.listeners.click();
-  }
-  list.buttons.find(item => item.dataset.action === 'cancel').listeners.click();
+  const clickStatusAndCancel = () => {
+    const statusButtons = list.buttons.filter(item => item.dataset.action === 'status');
+    assert.equal(statusButtons.find(item => item.dataset.status === 'กำลังทำ').disabled, true);
+    for (const button of statusButtons.filter(item => !item.disabled)) {
+      assert.equal(button.listeners.click.length, 1, 'each active status button has one listener');
+      button.click();
+    }
+    const cancelButton = list.buttons.find(item => item.dataset.action === 'cancel');
+    assert.equal(cancelButton.listeners.click.length, 1, 'cancel has one listener');
+    cancelButton.click();
+  };
+
+  clickStatusAndCancel();
   assert.deepEqual(calls.status, [[123, 'รอเริ่มงาน'], [123, 'เสร็จ']]);
   assert.deepEqual(calls.cancel, [[123]]);
 
   context.renderBookings();
-  const refreshedButtons = list.buttons.filter(item => item.dataset.action === 'status' && !item.disabled);
-  refreshedButtons[0].listeners.click();
-  assert.deepEqual(calls.status.at(-1), [123, 'รอเริ่มงาน'], 'a rerender binds one working listener per button');
+  clickStatusAndCancel();
+  assert.deepEqual(calls.status, [
+    [123, 'รอเริ่มงาน'], [123, 'เสร็จ'], [123, 'รอเริ่มงาน'], [123, 'เสร็จ']
+  ]);
+  assert.deepEqual(calls.cancel, [[123], [123]]);
 });
 
-test('lightbox listener passes the numeric booking ID and image index', () => {
-  const { list, calls } = renderDashboardBooking(booking({ images: ['https://example.test/a.jpg', 'https://example.test/b.jpg'] }));
-  list.images[1].listeners.click();
-  assert.deepEqual(calls.lightbox, [[123, 1]]);
+test('lightbox clicks fire once and keep the booking ID and image index after rerender', () => {
+  const { list, calls, context } = renderDashboardBooking(booking({ images: ['https://example.test/a.jpg', 'https://example.test/b.jpg'] }));
+  const clickImages = () => {
+    assert.equal(list.images.length, 2);
+    for (const [index, image] of list.images.entries()) {
+      assert.equal(image.listeners.click.length, 1, 'each image has one lightbox listener');
+      image.click();
+      assert.deepEqual(calls.lightbox.at(-1), [123, index]);
+    }
+  };
+  clickImages();
+  assert.deepEqual(calls.lightbox, [[123, 0], [123, 1]]);
+
+  context.renderBookings();
+  clickImages();
+  assert.deepEqual(calls.lightbox, [[123, 0], [123, 1], [123, 0], [123, 1]]);
 });
